@@ -1,3 +1,5 @@
+import { guestWorkbook } from './guest-workbook.js';
+
 const maxVideoSize = 64 * 1024 * 1024;
 const videoTypes = {
   mp4: 'video/mp4',
@@ -394,6 +396,12 @@ async function organizerPage(env, view, saved = '') {
   const attending = rsvps.filter(row => row.attendance === 'yes');
   const childrenTotal = attending.reduce((count, row) => count + row.children, 0);
   const adultsTotal = attending.reduce((count, row) => count + 1 + row.companions, 0);
+  if (view === 'ospiti') {
+    return new Response(guestWorkbook(rsvps, attending, adultsTotal, childrenTotal), { headers: {
+      ...privateHeaders, 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'Content-Disposition': 'attachment; filename="Barbara40-Lista-ospiti.xlsx"'
+    } });
+  }
   const mealsByReply = new Map(attending.map(row => [row, mealEntries(row)]));
   const meals = [...mealsByReply.values()].flat();
   const songs = attending.filter(row => row.song);
@@ -490,7 +498,7 @@ async function organizerPage(env, view, saved = '') {
 <section id="per-la-sala" class="org-panel" data-admin-list>
   <header class="org-panel-header">
     <div><h2>Per la sala</h2><p>Allergie, intolleranze e altre esigenze delle persone confermate.</p></div>
-    <a class="action calendar-link" href="/organizzazione?export=menu">Scarica elenco completo (CSV)</a>
+    <a class="action calendar-link" href="/organizzazione?export=menu">Scarica esigenze alimentari (CSV)</a>
   </header>
   ${dietaryRows.length ? `
   <div class="org-tools" hidden>
@@ -506,7 +514,10 @@ async function organizerPage(env, view, saved = '') {
 <section id="partecipazione" class="org-panel" data-admin-list>
   <header class="org-panel-header">
     <div><h2>Partecipazione</h2><p>${rsvps.length} risposte registrate</p></div>
-    <a class="action calendar-link" href="/organizzazione/risposte/nuova">Aggiungi ospite</a>
+    <div class="org-guest-actions">
+      <a class="action calendar-link" href="/organizzazione?export=ospiti">Scarica lista ospiti (Excel)</a>
+      <a class="text-link calendar-link" href="/organizzazione/risposte/nuova">Aggiungi ospite</a>
+    </div>
   </header>
   ${saved ? `<p class="org-saved" role="status">${saved === 'nuova' ? 'Ospite aggiunto.' : 'Risposta aggiornata.'}</p>` : ''}
   ${rows ? `

@@ -158,6 +158,7 @@ for (const filename of await readdir(join(root, 'drizzle'))) {
     await copyFile(join(root, 'drizzle', filename), join(dist, 'server/drizzle', filename));
   }
 }
+await copyFile(join(root, 'worker/guest-workbook.js'), join(dist, 'server/guest-workbook.js'));
 await writeFile(join(dist, 'server/index.js'), 'const dietaryOptions = ' + JSON.stringify(dietaryOptions) + ';\n' +
   'const assets = ' + JSON.stringify(assets) + ';\n' +
   'const galleryOpensAt = ' + end.getTime() + ';\n' +
