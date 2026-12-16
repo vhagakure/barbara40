@@ -70,6 +70,8 @@
     syncPeople();
   }
 
+  document.querySelector('[data-print-seating]')?.addEventListener('click', () => window.print());
+
   const seatingPlan = document.querySelector('[data-seating-plan]');
   if (seatingPlan) {
     const feedback = seatingPlan.querySelector('[data-seat-feedback]');
@@ -89,10 +91,15 @@
       feedback.textContent = savedView.message;
     }
 
+    function updateSeatTargets() {
+      seatingPlan.toggleAttribute('data-seat-moving', Boolean(selected || dragged));
+    }
+
     function selectSeat(seat) {
       selected?.setAttribute('aria-pressed', 'false');
       selected = seat;
       selected?.setAttribute('aria-pressed', 'true');
+      updateSeatTargets();
     }
 
     function showName(seat, name) {
@@ -167,6 +174,7 @@
       const seat = event.target.closest('[data-seat]');
       if (saving || !seat?.dataset.seatName) { event.preventDefault(); return; }
       dragged = seat;
+      updateSeatTargets();
       event.dataTransfer.setData('text/plain', seat.dataset.seatLabel);
       event.dataTransfer.effectAllowed = 'move';
     });
@@ -179,7 +187,11 @@
       event.preventDefault();
       move(dragged, seat);
       dragged = null;
+      updateSeatTargets();
     });
-    seatingPlan.addEventListener('dragend', () => { dragged = null; });
+    seatingPlan.addEventListener('dragend', () => {
+      dragged = null;
+      updateSeatTargets();
+    });
   }
 })();

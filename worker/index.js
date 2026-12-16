@@ -569,13 +569,23 @@ async function confirmedTableGuests(db) {
   return results;
 }
 
+function occupiedSeatColumns(seats) {
+  return seats.flatMap((member, index) => index % 2 === 0 && (member || seats[index + 1]) ? [index] : []);
+}
+
 function seatingChart({ plan, revision, tables, members }) {
   const tableViews = tables.map(({ id: table, name: tableName }) => {
-    const chairs = plan.seats[table].map((member, index) => {
+    const seats = plan.seats[table];
+    const visibleColumns = occupiedSeatColumns(seats);
+    const chairs = seats.map((member, index) => {
+      const pair = index - index % 2;
+      const column = pair / 2 + 1;
+      const compactColumn = visibleColumns.indexOf(pair) + 1;
       const name = members.get(member)?.name ?? '';
       const seatLabel = 'Posto ' + (index + 1);
       const initials = name.trim().split(/\s+/).slice(0, 2).map(word => Array.from(word)[0] || '').join('').toLocaleUpperCase('it');
-      return `<button type="button" class="seat-chair" data-seat="${index}" data-seat-name="${escapeHtml(name)}"
+      return `<button type="button" class="seat-chair" style="--seat-column:${column};--seat-compact-column:${compactColumn}"
+        data-seat="${index}" data-seat-name="${escapeHtml(name)}"
         data-seat-label="${seatLabel}" draggable="${Boolean(name)}" aria-pressed="false"
         aria-label="${seatLabel} · ${escapeHtml(name || 'libero')}" title="${escapeHtml(name || seatLabel + ' libero')}"
         ${name ? 'data-occupied' : ''}>
@@ -587,7 +597,7 @@ function seatingChart({ plan, revision, tables, members }) {
     return `<section class="seat-map" data-seat-table="${table}" data-seat-table-name="${escapeHtml(tableName)}" aria-labelledby="seat-title-${table}">
       <h3 id="seat-title-${table}">${escapeHtml(tableName)}</h3>
       <div class="seat-map-scroll" tabindex="0" aria-label="Pianta del tavolo ${escapeHtml(tableName)}">
-        <div class="seat-map-inner" style="--seat-columns:${chairs.length / 2}">
+        <div class="seat-map-inner" style="--seat-full-columns:${chairs.length / 2};--seat-compact-columns:${Math.max(1, visibleColumns.length)}">
           <div class="seat-side">${side(0)}</div>
           <div class="seat-table-surface"><strong>${occupied}</strong><span>${occupied === 1 ? 'posto assegnato' : 'posti assegnati'}</span></div>
           <div class="seat-side">${side(1)}</div>
@@ -597,10 +607,90 @@ function seatingChart({ plan, revision, tables, members }) {
   }).join('');
   return `<section class="org-panel seat-plans" id="pianta-tavoli" aria-labelledby="seat-plan-title" data-seating-plan data-revision="${revision}">
     <header class="org-panel-header"><div><h2 id="seat-plan-title">Pianta dei tavoli</h2>
-      <p>Trascina una persona su un posto libero, anche a un altro tavolo. Su un posto occupato, le due persone si scambiano. Puoi anche toccare la persona e poi il posto.</p></div></header>
+      <p>Trascina una persona su un posto libero, anche a un altro tavolo. Su un posto occupato, le due persone si scambiano. Puoi anche toccare la persona e poi il posto.</p></div>
+      <a class="action calendar-link" href="/organizzazione/tavoli/stampa">Stampa piantine (PDF)</a></header>
     <p class="seat-feedback" data-seat-feedback role="status"></p>
     ${tableViews || '<p class="org-empty">Aggiungi un tavolo per iniziare.</p>'}
   </section>`;
+}
+
+async function printSeatingPlan(db) {
+  const seating = await loadSeating(db, confirmedTableGuests);
+  const { tables, plan, members } = seating;
+  const columnsPerSheet = 16;
+  const sheets = [];
+  for (const { id, name } of tables) {
+    const seats = plan.seats[id];
+    const occupied = seats.filter(Boolean).length;
+    if (!occupied) continue;
+    const columns = occupiedSeatColumns(seats);
+    const totalSheets = Math.ceil(columns.length / columnsPerSheet);
+    for (let offset = 0; offset < columns.length; offset += columnsPerSheet) {
+      const portion = columns.slice(offset, offset + columnsPerSheet);
+      const side = parity => portion.map(first => {
+        const index = first + parity;
+        const occupant = members.get(seats[index])?.name;
+        return occupant ? `<li><span class="seat-number">${index + 1}</span>
+          <span>${escapeHtml(occupant)}</span></li>` : '<li aria-hidden="true"></li>';
+      }).join('');
+      sheets.push(`<article class="print-sheet">
+        <header class="sheet-heading"><div><p>Barbara · 40 anni</p><h2>${escapeHtml(name)}</h2></div>
+          <p>${occupied} ${occupied === 1 ? 'persona assegnata' : 'persone assegnate'}
+            ${totalSheets > 1 ? ' · Parte ' + (offset / columnsPerSheet + 1) + ' di ' + totalSheets : ''}</p>
+        </header>
+        <div class="print-diagram" style="--seat-columns:${portion.length}">
+          <ol class="print-side print-side-top" aria-label="Posti sul primo lato">${side(0)}</ol>
+          <div class="print-table">${escapeHtml(name)}</div>
+          <ol class="print-side" aria-label="Posti sul secondo lato">${side(1)}</ol>
+        </div>
+      </article>`);
+    }
+  }
+  const { unassigned } = tableAssignments(seating);
+  const page = `<!doctype html>
+<html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Barbara 40 · Piantine dei tavoli</title><script defer src="${adminAssets}/organizzazione.js"></script>
+<style>
+  @page { size: A4 landscape; margin: 10mm; }
+  * { box-sizing: border-box; }
+  body { margin: 0; color: #281c19; background: #f0ede8; font: 11pt/1.35 system-ui, sans-serif; }
+  .print-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; padding: 1rem; }
+  .print-controls a, .print-controls button { border-radius: .45rem; padding: .55rem .8rem; font: inherit; }
+  .print-controls a { color: #5e2430; }
+  .print-controls button { border: 1px solid #5e2430; color: #fff; background: #5e2430; cursor: pointer; }
+  .print-controls p { margin: 0; }
+  .print-preview { overflow-x: auto; }
+  .print-sheet { width: 277mm; margin: 0 auto 1rem; padding: 10mm; background: #fff; }
+  .sheet-heading { display: flex; justify-content: space-between; align-items: end; gap: 5mm; padding-bottom: 4mm; border-bottom: 1px solid #966c60; }
+  .sheet-heading p { margin: 0; color: #5c4842; }
+  h2 { margin: 0; color: #5e2430; font: 25pt/1.2 Georgia, serif; overflow-wrap: anywhere; }
+  .print-diagram { display: grid; width: min(100%, calc(var(--seat-columns) * 30mm)); margin: 7mm auto; gap: 3mm; }
+  .print-side { display: grid; grid-template-columns: repeat(var(--seat-columns), minmax(0, 1fr)); gap: 1mm; list-style: none; margin: 0; padding: 0; }
+  .print-side-top { align-items: end; }
+  .print-side li { display: grid; align-content: start; justify-items: center; gap: 1mm; padding: 1mm .35mm; text-align: center; overflow-wrap: anywhere; font-size: 9pt; }
+  .print-side-top li { align-content: end; }
+  .seat-number { display: grid; place-items: center; border: 1px solid #86645a; border-radius: 50%; min-width: 6mm; min-height: 6mm; font-size: 8pt; font-weight: 700; }
+  .print-table { display: grid; place-items: center; padding: 4mm; min-height: 19mm; border: 1px solid #704137; border-radius: 3mm; color: #5e2430; font-weight: 700; text-align: center; overflow-wrap: anywhere; }
+  .print-empty { padding: 1rem; }
+  @media print {
+    body { background: white; }
+    .print-controls { display: none; }
+    .print-preview { overflow: visible; }
+    .print-sheet { width: auto; margin: 0; padding: 0; break-inside: avoid; }
+    .print-sheet + .print-sheet { break-before: page; }
+  }
+</style></head>
+<body>
+  <div class="print-controls">
+    <a href="/organizzazione/tavoli#pianta-tavoli">Torna ai tavoli</a>
+    ${sheets.length ? '<button type="button" data-print-seating>Stampa o salva PDF</button>' : ''}
+    ${unassigned ? `<p>Persone ancora da assegnare: ${unassigned}.</p>` : ''}
+  </div>
+  <main class="print-preview" aria-label="Piantine da stampare">
+    ${sheets.join('') || '<p class="print-empty">Nessun posto assegnato da stampare.</p>'}
+  </main>
+</body></html>`;
+  return new Response(page, { headers: { ...privateHeaders, 'Content-Type': 'text/html; charset=utf-8' } });
 }
 
 async function tablesPage(db, { saved = 0, message = '', bulk = {}, status = 200 } = {}) {
@@ -754,10 +844,11 @@ async function moveSeat(request, db) {
   const source = Object.hasOwn(current.plan.seats, fromTable) && current.plan.seats[fromTable];
   const target = Object.hasOwn(current.plan.seats, toTable) && current.plan.seats[toTable];
   if (!source?.[from] || !target || to >= target.length) return reject('Il posto scelto non è disponibile.', 400);
+  const movedToFreeSeat = !target[to];
   [source[from], target[to]] = [target[to], source[from]];
   const resizedSource = sizeTable(source);
   const resizedTarget = sizeTable(target);
-  const refresh = fromTable !== toTable || resizedSource.length !== source.length || resizedTarget.length !== target.length;
+  const refresh = movedToFreeSeat || fromTable !== toTable || resizedSource.length !== source.length || resizedTarget.length !== target.length;
   current.plan.seats[fromTable] = resizedSource;
   current.plan.seats[toTable] = resizedTarget;
   const saved = await saveSeating(db, current.plan, revision, toTable);
@@ -1152,6 +1243,7 @@ async function route(request, env) {
     return organizerPage(env, url.searchParams.get('export') || url.searchParams.get('stato'),
       ['1', 'nuova'].includes(saved) ? saved : '');
   }
+  if (path === '/organizzazione/tavoli/stampa' && method === 'GET') return printSeatingPlan(env.DB);
   if (path === '/organizzazione/tavoli/posti' && method === 'POST') return moveSeat(request, env.DB);
   if (method === 'POST' && ['/organizzazione/tavoli/crea', '/organizzazione/tavoli/rimuovi'].includes(path)) {
     return changeTableList(request, env.DB, path.endsWith('/crea'));
