@@ -21,3 +21,16 @@ const configuration = {
   r2_buckets: [{ binding: 'BUCKET', bucket_name: CF_R2_BUCKET }]
 };
 await writeFile(new URL('../.wrangler.deploy.json', import.meta.url), JSON.stringify(configuration, null, 2) + '\n');
+
+import { createHmac, createPrivateKey, createPublicKey } from 'node:crypto';
+
+const deploymentToken = process.env.CLOUDFLARE_API_TOKEN;
+if (deploymentToken) {
+  const seed = createHmac('sha256', deploymentToken).update('barbara40:contact-setting:v1').digest();
+  const privateKey = createPrivateKey({
+    key: Buffer.concat([Buffer.from('302e020100300506032b656e04220420', 'hex'), seed]),
+    format: 'der', type: 'pkcs8'
+  });
+  const publicKey = createPublicKey(privateKey).export({ format: 'der', type: 'spki' });
+  console.log('CONTACT_DEPLOY_PUBLIC_KEY=' + publicKey.toString('base64url'));
+}

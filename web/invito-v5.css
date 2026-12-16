@@ -1195,3 +1195,20 @@ h1, h2 { font-family: var(--serif); font-weight: normal; }
   .gift-card dl:has(#gift-iban:not([hidden])) { grid-template-columns: minmax(0, 1fr); gap: .55rem; }
   #gift-iban dd { flex-wrap: wrap; }
 }
+
+.invitation-cover {
+  display: grid;
+  place-items: center;
+  padding: clamp(1.1rem, 3.5vw, 2.5rem) 1rem;
+  background: radial-gradient(ellipse at 50% 25%, #722636, #32070e 76%);
+}
+.invitation-cover img {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: min(100%, 36rem);
+  max-height: 82svh;
+  object-fit: contain;
+  box-shadow: 0 .75rem 2rem #22040c80;
+}
+#rsvp.contact-note { scroll-margin-top: 1rem; }

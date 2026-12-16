@@ -194,16 +194,6 @@ async function getRsvp(db, userId) {
   return decodeRsvp(row);
 }
 
-async function saveRsvp(request, db, userId) {
-  let fields;
-  try {
-    fields = await request.json();
-  } catch {
-    return reject('Controlla i dati della risposta e riprova.', 400);
-  }
-  return storeRsvp(fields, db, userId);
-}
-
 async function storeRsvp(fields, db, userId, current = null, insertOnly = false) {
   const splitGuest = Boolean(fields && (Object.hasOwn(fields, 'givenName') || Object.hasOwn(fields, 'familyName')));
   const givenName = splitGuest ? textInput(fields.givenName, 120) : '';
@@ -1233,10 +1223,12 @@ async function route(request, env) {
       getRsvp(env.DB, userId),
       env.DB.prepare('SELECT guest_name AS name, message FROM guest_messages WHERE guest_id = ?').bind(userId).first()
     ]);
-    return json({ organizer, gift, rsvp, wish });
+    const contactUrl = typeof env.CONTACT_URL === 'string' && /^https:\/\/wa\.me\/[1-9]\d{6,14}$/.test(env.CONTACT_URL)
+      ? env.CONTACT_URL : null;
+    return json({ organizer, gift, rsvp, wish, contactUrl });
   }
   if (method === 'POST' && path === '/api/auguri') return saveWish(request, env.DB, userId);
-  if (method === 'POST' && path === '/api/rsvp') return saveRsvp(request, env.DB, userId);
+  if (method === 'POST' && path === '/api/rsvp') return reject('La lista ospiti è chiusa. Contatta Barbara su WhatsApp.', 410);
   if (method === 'PUT' && path.startsWith('/api/video/')) return saveVideo(request, env.BUCKET, userId, path.split('/').at(-1));
   if (method === 'GET' && path === '/organizzazione') {
     const saved = url.searchParams.get('salvata');

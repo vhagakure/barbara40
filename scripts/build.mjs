@@ -21,9 +21,11 @@ const contactLink = contactUrl ? new URL(contactUrl) : null;
 if (contactLink && !['https:', 'mailto:'].includes(contactLink.protocol)) {
   throw new Error('Il contatto deve usare un indirizzo HTTPS o mailto.');
 }
-const contactAction = className => contactLink
-  ? '<a class="' + className + '" href="' + contactLink.href.replaceAll('&', '&amp;').replaceAll('"', '&quot;') + '">Scrivimi su WhatsApp</a>'
-  : '';
+const contactAction = className => {
+  const availability = contactLink
+    ? ' href="' + contactLink.href.replaceAll('&', '&amp;').replaceAll('"', '&quot;') + '"' : ' hidden';
+  return '<a class="' + className + '" data-whatsapp-contact' + availability + '>Scrivimi su WhatsApp</a>';
+};
 const dayFormat = new Intl.DateTimeFormat('it-IT', { timeZone: event.timeZone, day: 'numeric', month: 'long' });
 const clockFormat = new Intl.DateTimeFormat('it-IT', { timeZone: event.timeZone, hour: '2-digit', minute: '2-digit' });
 const calendarDate = date => date.toISOString().replace(/[-:]|[.]\d{3}/g, '');
@@ -85,8 +87,8 @@ async function collect(directory, route = '') {
           .replaceAll('{{DAY_DIRECTIONS}}', dayDirections.href.replaceAll('&', '&amp;'))
           .replace('{{DAY_MAP}}', dayMap.href.replaceAll('&', '&amp;'))
           .replace('{{CONTACT_ACTION}}', contactAction('action calendar-link'))
-          .replace('{{CONTACT_DAY_ACTION}}', contactAction('text-link calendar-link') || 'Contatta Barbara.')
-          .replace('{{CONTACT_COPY}}', contactLink ? 'Se è cambiato qualcosa, fammelo sapere su WhatsApp.' : 'Se è cambiato qualcosa, fammelo sapere.')
+          .replace('{{CONTACT_DAY_ACTION}}', contactAction('text-link calendar-link') +
+            (contactLink ? '' : '<span data-whatsapp-fallback>Contatta Barbara.</span>'))
           .replaceAll('{{EVENT_ZONE}}', event.timeZone)
           .replaceAll('{{RSVP_DATE}}', event.replyBy)
           .replaceAll('{{RSVP_DAY}}', dayFormat.format(replyDate))
