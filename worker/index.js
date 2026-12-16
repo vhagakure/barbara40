@@ -201,7 +201,7 @@ async function saveRsvp(request, db, userId) {
   return storeRsvp(fields, db, userId);
 }
 
-async function storeRsvp(fields, db, userId, current = null) {
+async function storeRsvp(fields, db, userId, current = null, insertOnly = false) {
   const splitGuest = Boolean(fields && (Object.hasOwn(fields, 'givenName') || Object.hasOwn(fields, 'familyName')));
   const givenName = splitGuest ? textInput(fields.givenName, 120) : '';
   const familyName = splitGuest ? textInput(fields.familyName, 120) : '';
@@ -263,11 +263,11 @@ async function storeRsvp(fields, db, userId, current = null) {
       dietary = CASE WHEN ? IS NULL THEN rsvps.dietary ELSE excluded.dietary END,
       updated_at = CURRENT_TIMESTAMP,
       revision = rsvps.revision + 1
-    WHERE ? IS NULL OR rsvps.revision = ?
+    WHERE NOT ? AND (? IS NULL OR rsvps.revision = ?)
     RETURNING ${rsvpColumns}
   `).bind(userId, name, attendance, companions, companionNames, children, song, dietary,
     givenName, familyName, companionGivenName, companionFamilyName, dietary,
-    current?.revision ?? null, current?.revision ?? null).first();
+    Number(insertOnly), current?.revision ?? null, current?.revision ?? null).first();
   if (!row) return reject('Questa risposta è cambiata. Riaprila prima di salvare.', 409);
   return json({ saved: true, rsvp: decodeRsvp(row) });
 }
@@ -385,10 +385,10 @@ const mealColumns = [
   ['intolerances', 'Intolleranze'], ['restrictions', 'Altre esigenze'], ['unknown', 'Da chiarire'], ['notes', 'Note']
 ];
 
-async function organizerPage(env, view, saved = false) {
+async function organizerPage(env, view, saved = '') {
   const { results: rsvps } = await env.DB.prepare(
     `SELECT rowid AS id, guest_name, guest_given_name, guest_family_name, attendance, companions, companion_names,
-      children, song, dietary, updated_at
+      children, song, dietary, updated_at, guest_id LIKE 'manual:%' AS manual
       FROM rsvps ORDER BY guest_name COLLATE NOCASE`
   ).all();
   const attending = rsvps.filter(row => row.attendance === 'yes');
@@ -446,6 +446,7 @@ async function organizerPage(env, view, saved = false) {
       data-given="${escapeHtml(row.guest_given_name || row.guest_name)}" data-family="${escapeHtml(row.guest_family_name)}"
       data-updated="${escapeHtml(row.updated_at)}"${statusFilter && statusFilter !== row.attendance ? ' hidden' : ''}>
       <div><strong>${escapeHtml(row.guest_name)}</strong>
+      ${row.manual ? '<p>Inserito manualmente</p>' : ''}
       ${yes && row.companions ? `<p>${escapeHtml(row.companion_names || (row.companions === 1 ? '1 accompagnatore' : row.companions + ' accompagnatori'))}</p>` : ''}
       ${yes && row.children ? `<p>${row.children} ${row.children === 1 ? 'bambino' : 'bambini'}</p>` : ''}</div>
       <div class="org-guest-actions"><span class="org-status ${yes ? 'org-yes' : ''}">${yes ? 'Confermato' : 'Non partecipa'}</span>
@@ -503,8 +504,11 @@ async function organizerPage(env, view, saved = false) {
   <ul class="org-meals">${dietaryRows.join('')}</ul>` : '<p class="org-empty">Nessuna indicazione ricevuta.</p>'}
 </section>
 <section id="partecipazione" class="org-panel" data-admin-list>
-  <header class="org-panel-header"><div><h2>Partecipazione</h2><p>${rsvps.length} risposte ricevute</p></div></header>
-  ${saved ? '<p class="org-saved" role="status">Risposta aggiornata.</p>' : ''}
+  <header class="org-panel-header">
+    <div><h2>Partecipazione</h2><p>${rsvps.length} risposte registrate</p></div>
+    <a class="action calendar-link" href="/organizzazione/risposte/nuova">Aggiungi ospite</a>
+  </header>
+  ${saved ? `<p class="org-saved" role="status">${saved === 'nuova' ? 'Ospite aggiunto.' : 'Risposta aggiornata.'}</p>` : ''}
   ${rows ? `
   <div class="org-tools" hidden>
     <label>Cerca ospite o accompagnatore <input type="search" data-admin-query></label>
@@ -543,8 +547,10 @@ async function organizerPage(env, view, saved = false) {
   return new Response(page, { headers: { 'Content-Type': 'text/html; charset=utf-8', ...privateHeaders } });
 }
 
-function replyEditor(row, message = '', status = 200) {
-  const rsvp = decodeRsvp(row);
+function replyEditor(row, message = '', status = 200, draft = null) {
+  const rsvp = row ? decodeRsvp(row) : (draft ?? { attendance: 'yes', companions: 0, children: 0 });
+  const title = row ? 'Modifica risposta' : 'Aggiungi ospite';
+  const action = '/organizzazione/risposte/' + (row ? row.id : 'nuova');
   const options = (values, selected) => values.map(([value, label]) =>
     `<option value="${value}"${value === selected ? ' selected' : ''}>${escapeHtml(label)}</option>`).join('');
   const countOptions = (maximum, selected) => options(
@@ -567,18 +573,26 @@ function replyEditor(row, message = '', status = 200) {
       </div></details>`;
   }).join('');
   const page = `<!doctype html><html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Modifica risposta · Organizzazione</title><link rel="stylesheet" href="${adminAssets}/invito-v5.css">
+<title>${title} · Organizzazione</title><link rel="stylesheet" href="${adminAssets}/invito-v5.css">
 <link rel="stylesheet" href="${adminAssets}/organizzazione.css"><script defer src="${adminAssets}/organizzazione.js"></script></head>
 <body><header class="site-header org-header"><a class="brand" href="/organizzazione#partecipazione">Torna alle risposte</a></header>
 <main class="page-width organizer-page">
-  <header class="org-overview"><h1>Modifica risposta</h1><p>${escapeHtml(rsvp.name)}</p></header>
+  <header class="org-overview"><h1>${title}</h1>
+    <p>${row ? escapeHtml(rsvp.name) : 'Registra chi ti ha già confermato la presenza.'}</p></header>
   <section class="org-panel org-edit">
     ${message ? `<p role="alert" class="org-edit-message">${escapeHtml(message)}</p>` : ''}
-    <form class="paper-form" method="post" action="/organizzazione/risposte/${row.id}" data-admin-editor>
+    <form class="paper-form" method="post" action="${action}" data-admin-editor>
+      ${row ? `
       <input type="hidden" name="revision" value="${row.revision}">
       <div class="org-edit-grid">
         <label>Partecipazione <select name="attendance" data-edit-attendance>${options([['yes', 'Confermato'], ['no', 'Non partecipa']], rsvp.attendance)}</select></label>
-      </div>
+      </div>` : `
+      <input type="hidden" name="manualId" value="${escapeHtml(rsvp.manualId ?? crypto.randomUUID())}">
+      <input type="hidden" value="yes" data-edit-attendance>
+      <div class="org-edit-grid">
+        <label>Nome <input name="givenName" maxlength="120" value="${escapeHtml(rsvp.givenName)}" required></label>
+        <label>Cognome <input name="familyName" maxlength="120" value="${escapeHtml(rsvp.familyName)}" required></label>
+      </div>`}
       <div class="org-edit-grid" data-edit-group>
         <label>Accompagnatori adulti <select name="companions" data-edit-companions>${countOptions(Math.max(1, rsvp.companions), rsvp.companions)}</select></label>
         <label>Bambini <select name="children" data-edit-children>${countOptions(Math.max(2, rsvp.children), rsvp.children)}</select></label>
@@ -591,39 +605,14 @@ function replyEditor(row, message = '', status = 200) {
         ${rsvp.dietary?.allergens.length || rsvp.dietary?.restrictions.length || rsvp.dietary?.notes ? '<p class="input-note">Le indicazioni precedenti senza persona assegnata restano nell’elenco da chiarire.</p>' : ''}
         ${fields}
       </div>
-      <div class="org-edit-actions"><button class="action" type="submit">Salva modifiche</button><a href="/organizzazione#partecipazione">Annulla</a></div>
+      <div class="org-edit-actions"><button class="action" type="submit">${row ? 'Salva modifiche' : 'Registra conferma'}</button><a href="/organizzazione#partecipazione">Annulla</a></div>
     </form>
   </section>
 </main></body></html>`;
   return new Response(page, { status, headers: { 'Content-Type': 'text/html; charset=utf-8', ...privateHeaders } });
 }
 
-async function editReply(request, db, id) {
-  const row = await db.prepare(`SELECT rowid AS id, guest_id, revision, ${rsvpColumns} FROM rsvps WHERE rowid = ?`)
-    .bind(id).first();
-  if (!row) return reject('Risposta non trovata.', 404);
-  if (request.method === 'GET') return replyEditor(row);
-  const form = await request.formData().catch(() => null);
-  if (!form) return replyEditor(row, 'Controlla i campi della risposta.', 400);
-  if (form.get('revision') !== String(row.revision)) {
-    return replyEditor(row, 'La risposta è stata aggiornata. Controlla i dati più recenti prima di salvare.', 409);
-  }
-  const attendance = form.get('attendance');
-  const afterSave = () => new Response(null, {
-    status: 303, headers: { ...privateHeaders, Location: '/organizzazione?salvata=1#partecipazione' }
-  });
-  const showConflict = async message => {
-    const fresh = await db.prepare(`SELECT rowid AS id, guest_id, revision, ${rsvpColumns} FROM rsvps WHERE rowid = ?`)
-      .bind(id).first();
-    return fresh ? replyEditor(fresh, message, 409) : reject('Risposta non trovata.', 404);
-  };
-  if (attendance === 'no') {
-    // A manual absence excludes the group from the event without losing its previous details.
-    const updated = await db.prepare(`UPDATE rsvps SET attendance = 'no', revision = revision + 1,
-      updated_at = CURRENT_TIMESTAMP WHERE rowid = ? AND revision = ? RETURNING rowid AS id`)
-      .bind(id, row.revision).first();
-    return updated ? afterSave() : showConflict('La risposta è stata aggiornata. Controlla i dati più recenti prima di salvare.');
-  }
+function organizerRsvpGroup(form, previous = null) {
   const companions = Number(form.get('companions') ?? 0);
   const children = Number(form.get('children') ?? 0);
   const people = Object.keys(mealPeople).filter(person => person === 'guest' ||
@@ -637,13 +626,73 @@ async function editReply(request, db, id) {
       restrictions: form.getAll(person + '-restriction'),
       notes: form.get(person + '-notes') || ''
     }));
-  const previous = decodeRsvp(row).dietary;
-  const fields = {
-    name: row.name, attendance, companions, children, song: row.song,
+  return {
+    companions, children,
     companionGivenName: form.get('companionGivenName') || '',
     companionFamilyName: form.get('companionFamilyName') || '',
-    companionNames: row.companionGivenName || row.companionFamilyName ? '' : row.companionNames,
     dietary: { allergens: previous?.allergens ?? [], restrictions: previous?.restrictions ?? [], notes: previous?.notes ?? '', people }
+  };
+}
+
+function organizerReplySaved(value) {
+  return new Response(null, {
+    status: 303, headers: { ...privateHeaders, Location: '/organizzazione?salvata=' + value + '#partecipazione' }
+  });
+}
+
+async function addReply(request, db) {
+  if (request.method === 'GET') return replyEditor(null);
+  const form = await request.formData().catch(() => null);
+  const manualId = form?.get('manualId');
+  if (typeof manualId !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(manualId)) {
+    return replyEditor(null, 'Riapri il modulo e riprova.', 400);
+  }
+  const fields = {
+    ...organizerRsvpGroup(form),
+    givenName: form.get('givenName'), familyName: form.get('familyName'), attendance: 'yes'
+  };
+  const result = await storeRsvp(fields, db, 'manual:' + manualId, null, true);
+  if (result.ok || result.status === 409) return organizerReplySaved('nuova');
+  const { error } = await result.json();
+  const companions = fields.companions === 1 ? 1 : 0;
+  const children = [0, 1, 2].includes(fields.children) ? fields.children : 0;
+  const draft = {
+    ...fields, manualId, companions, children,
+    givenName: textInput(fields.givenName, 120), familyName: textInput(fields.familyName, 120),
+    companionGivenName: textInput(fields.companionGivenName, 120), companionFamilyName: textInput(fields.companionFamilyName, 120),
+    dietary: parseDietary(fields.dietary, companions, children)
+  };
+  return replyEditor(null, error, result.status, draft);
+}
+
+async function editReply(request, db, id) {
+  const row = await db.prepare(`SELECT rowid AS id, guest_id, revision, ${rsvpColumns} FROM rsvps WHERE rowid = ?`)
+    .bind(id).first();
+  if (!row) return reject('Risposta non trovata.', 404);
+  if (request.method === 'GET') return replyEditor(row);
+  const form = await request.formData().catch(() => null);
+  if (!form) return replyEditor(row, 'Controlla i campi della risposta.', 400);
+  if (form.get('revision') !== String(row.revision)) {
+    return replyEditor(row, 'La risposta è stata aggiornata. Controlla i dati più recenti prima di salvare.', 409);
+  }
+  const attendance = form.get('attendance');
+  const afterSave = () => organizerReplySaved('1');
+  const showConflict = async message => {
+    const fresh = await db.prepare(`SELECT rowid AS id, guest_id, revision, ${rsvpColumns} FROM rsvps WHERE rowid = ?`)
+      .bind(id).first();
+    return fresh ? replyEditor(fresh, message, 409) : reject('Risposta non trovata.', 404);
+  };
+  if (attendance === 'no') {
+    // A manual absence excludes the group from the event without losing its previous details.
+    const updated = await db.prepare(`UPDATE rsvps SET attendance = 'no', revision = revision + 1,
+      updated_at = CURRENT_TIMESTAMP WHERE rowid = ? AND revision = ? RETURNING rowid AS id`)
+      .bind(id, row.revision).first();
+    return updated ? afterSave() : showConflict('La risposta è stata aggiornata. Controlla i dati più recenti prima di salvare.');
+  }
+  const previous = decodeRsvp(row).dietary;
+  const fields = {
+    ...organizerRsvpGroup(form, previous), name: row.name, attendance, song: row.song,
+    companionNames: row.companionGivenName || row.companionFamilyName ? '' : row.companionNames
   };
   if (row.givenName && row.familyName) Object.assign(fields, { givenName: row.givenName, familyName: row.familyName });
   const result = await storeRsvp(fields, db, row.guest_id, row);
@@ -833,8 +882,14 @@ async function route(request, env) {
   if (method === 'POST' && path === '/api/auguri') return saveWish(request, env.DB, userId);
   if (method === 'POST' && path === '/api/rsvp') return saveRsvp(request, env.DB, userId);
   if (method === 'PUT' && path.startsWith('/api/video/')) return saveVideo(request, env.BUCKET, userId, path.split('/').at(-1));
-  if (method === 'GET' && path === '/organizzazione') return organizerPage(
-    env, url.searchParams.get('export') || url.searchParams.get('stato'), url.searchParams.get('salvata') === '1');
+  if (method === 'GET' && path === '/organizzazione') {
+    const saved = url.searchParams.get('salvata');
+    return organizerPage(env, url.searchParams.get('export') || url.searchParams.get('stato'),
+      ['1', 'nuova'].includes(saved) ? saved : '');
+  }
+  if (path === '/organizzazione/risposte/nuova' && (method === 'GET' || method === 'POST')) {
+    return addReply(request, env.DB);
+  }
   const replyId = Number(/^\/organizzazione\/risposte\/(\d+)$/.exec(path)?.[1]);
   if (Number.isSafeInteger(replyId) && (method === 'GET' || method === 'POST')) return editReply(request, env.DB, replyId);
   if (method === 'GET' && path.startsWith('/organizzazione/video/')) return serveDownload(env.BUCKET, path.slice('/organizzazione/'.length));
