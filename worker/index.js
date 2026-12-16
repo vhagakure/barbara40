@@ -605,7 +605,7 @@ function seatingChart({ plan, revision, tables }) {
   </section>`;
 }
 
-async function tablesPage(db, { saved = 0, message = '', status = 200 } = {}) {
+async function tablesPage(db, { saved = 0, message = '', notice = '', status = 200 } = {}) {
   const seating = await loadSeating(db, confirmedTableGuests);
   const { guests } = seating;
   const totals = { '': 0, A: 0, B: 0, C: 0 };
@@ -617,7 +617,7 @@ async function tablesPage(db, { saved = 0, message = '', status = 200 } = {}) {
     const label = guest.companionNames || (guest.companions === 1 ? '1 accompagnatore' : guest.companions + ' accompagnatori');
     const options = Object.entries(tableLabels).map(([code, name]) =>
       `<option value="${code}"${guest.tableCode === code ? ' selected' : ''}>${name}</option>`).join('');
-    return `<li id="ospite-${guest.id}" data-admin-item data-kinds="${guest.tableCode || 'unassigned'}"
+    return `<li id="ospite-${guest.id}" data-admin-item data-kinds="${guest.tableCode || 'unassigned'}"${guest.tableCode ? ' data-table-assigned' : ''}
       data-search="${escapeHtml(guest.name + ' ' + guest.companionNames)}">
       <div>
         <strong>${escapeHtml(guest.name)}</strong>
@@ -650,8 +650,18 @@ async function tablesPage(db, { saved = 0, message = '', status = 200 } = {}) {
     <a class="calendar-link seat-map-link" href="#pianta-tavoli">Vai alla pianta dei tavoli</a>
   </header>
   <section class="org-panel org-table-list" aria-labelledby="titolo-assegnazioni" data-admin-list>
-    <header class="org-panel-header"><h2 id="titolo-assegnazioni">Assegnazioni</h2></header>
+    <header class="org-panel-header">
+      <h2 id="titolo-assegnazioni">Assegnazioni</h2>
+      ${totals[''] ? `<form class="org-table-form org-table-bulk" method="post" action="/organizzazione/tavoli/rimanenti">
+        <label>Tavolo per i rimanenti <select name="table" required>
+          <option value="">Scegli tavolo</option>
+          ${seatingTables.map(code => `<option value="${code}">${tableLabels[code]}</option>`).join('')}
+        </select></label>
+        <button type="submit" class="action">Assegna tutti i rimanenti (${totals['']})</button>
+      </form>` : ''}
+    </header>
     ${message ? `<p class="org-edit-message" role="alert">${escapeHtml(message)}</p>` : ''}
+    ${notice ? `<p class="org-saved" role="status">${escapeHtml(notice)}</p>` : ''}
     ${rows ? `
     <div class="org-tools" hidden>
       <label>Cerca ospite o accompagnatore <input type="search" data-admin-query></label>
@@ -679,6 +689,35 @@ async function moveSeat(request, db) {
   [seats[from], seats[to]] = [seats[to], seats[from]];
   const saved = await saveSeating(db, current.plan, revision);
   return saved ? json(saved) : reject('La pianta è stata aggiornata. Ricarica la pagina e riprova.', 409);
+}
+
+async function assignRemainingTables(request, db) {
+  const form = await request.formData().catch(() => null);
+  const table = form?.get('table');
+  if (!seatingTables.includes(table)) {
+    return tablesPage(db, { status: 400, message: 'Scegli il tavolo per gli ospiti ancora da assegnare.' });
+  }
+  const { results } = await db.prepare(`
+    UPDATE rsvps SET table_code = ?
+    WHERE attendance = 'yes' AND table_code = ''
+    RETURNING companions, children
+  `).bind(table).all();
+  const seats = results.reduce((count, row) => count + 1 + row.companions + row.children, 0);
+  return new Response(null, {
+    status: 303, headers: { ...privateHeaders,
+      Location: '/organizzazione/tavoli?tavolo=' + table + '&assegnati=' + seats + '#titolo-assegnazioni'
+    }
+  });
+}
+
+function remainingTableNotice(params) {
+  const table = params.get('tavolo');
+  const value = params.get('assegnati');
+  if (!seatingTables.includes(table) || value === null || !/^\d+$/.test(value)) return '';
+  const count = Number(value);
+  if (!Number.isSafeInteger(count)) return '';
+  if (count === 0) return 'Tutti i confermati hanno già un tavolo.';
+  return (count === 1 ? '1 persona assegnata' : count + ' persone assegnate') + ' al tavolo ' + table + '.';
 }
 
 async function saveTable(request, db) {
@@ -1044,8 +1083,11 @@ async function route(request, env) {
       ['1', 'nuova'].includes(saved) ? saved : '');
   }
   if (path === '/organizzazione/tavoli/posti' && method === 'POST') return moveSeat(request, env.DB);
+  if (path === '/organizzazione/tavoli/rimanenti' && method === 'POST') return assignRemainingTables(request, env.DB);
   if (path === '/organizzazione/tavoli') {
-    if (method === 'GET') return tablesPage(env.DB, { saved: Number(url.searchParams.get('salvato')) });
+    if (method === 'GET') return tablesPage(env.DB, {
+      saved: Number(url.searchParams.get('salvato')), notice: remainingTableNotice(url.searchParams)
+    });
     if (method === 'POST') return saveTable(request, env.DB);
   }
   if (path === '/organizzazione/risposte/nuova' && (method === 'GET' || method === 'POST')) {
