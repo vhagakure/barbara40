@@ -69,4 +69,99 @@
     editor.addEventListener('change', syncPeople);
     syncPeople();
   }
+
+  const seatingPlan = document.querySelector('[data-seating-plan]');
+  if (seatingPlan) {
+    const feedback = seatingPlan.querySelector('[data-seat-feedback]');
+    let selected;
+    let dragged;
+    let saving = false;
+
+    function selectSeat(seat) {
+      selected?.setAttribute('aria-pressed', 'false');
+      selected = seat;
+      selected?.setAttribute('aria-pressed', 'true');
+    }
+
+    function showName(seat, name) {
+      const initials = name.trim().split(/\s+/).slice(0, 2).map(word => Array.from(word)[0] || '').join('').toLocaleUpperCase('it');
+      seat.dataset.seatName = name;
+      seat.querySelector('.seat-dot').textContent = initials;
+      seat.querySelector('.seat-name').textContent = name;
+      seat.setAttribute('aria-label', seat.dataset.seatLabel + ' · ' + (name || 'libero'));
+      seat.title = name || seat.dataset.seatLabel + ' libero';
+      seat.draggable = Boolean(name);
+      seat.toggleAttribute('data-occupied', Boolean(name));
+    }
+
+    async function move(from, to) {
+      if (saving || from === to) return;
+      const table = from.closest('[data-seat-table]');
+      if (table !== to.closest('[data-seat-table]')) {
+        feedback.textContent = 'Scegli un posto dello stesso tavolo. Per cambiare tavolo usa Assegnazioni.';
+        return;
+      }
+      saving = true;
+      selectSeat(null);
+      feedback.textContent = 'Salvataggio del posto…';
+      try {
+        const response = await fetch('/organizzazione/tavoli/posti', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            table: table.dataset.seatTable, from: Number(from.dataset.seat), to: Number(to.dataset.seat),
+            revision: Number(seatingPlan.dataset.revision)
+          })
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error);
+        const occupant = from.dataset.seatName;
+        showName(from, to.dataset.seatName);
+        showName(to, occupant);
+        seatingPlan.dataset.revision = result.revision;
+        feedback.textContent = occupant + ' · ' + to.dataset.seatLabel + ', tavolo ' + table.dataset.seatTable + '.';
+      } catch (error) {
+        feedback.textContent = error.message || 'Impossibile salvare il posto. Riprova.';
+      } finally {
+        saving = false;
+      }
+    }
+
+    seatingPlan.addEventListener('click', event => {
+      const seat = event.target.closest('[data-seat]');
+      if (!seat || saving) return;
+      if (seat === selected) {
+        selectSeat(null);
+        feedback.textContent = '';
+      } else if (selected) {
+        move(selected, seat);
+      } else if (seat.dataset.seatName) {
+        selectSeat(seat);
+        feedback.textContent = seat.dataset.seatName + ' · scegli il posto di destinazione.';
+      }
+    });
+    seatingPlan.addEventListener('keydown', event => {
+      if (event.key !== 'Escape') return;
+      selectSeat(null);
+      feedback.textContent = '';
+    });
+    seatingPlan.addEventListener('dragstart', event => {
+      const seat = event.target.closest('[data-seat]');
+      if (saving || !seat?.dataset.seatName) { event.preventDefault(); return; }
+      dragged = seat;
+      event.dataTransfer.setData('text/plain', seat.dataset.seatLabel);
+      event.dataTransfer.effectAllowed = 'move';
+    });
+    seatingPlan.addEventListener('dragover', event => {
+      if (dragged && event.target.closest('[data-seat]')) event.preventDefault();
+    });
+    seatingPlan.addEventListener('drop', event => {
+      const seat = event.target.closest('[data-seat]');
+      if (!dragged || !seat) return;
+      event.preventDefault();
+      move(dragged, seat);
+      dragged = null;
+    });
+    seatingPlan.addEventListener('dragend', () => { dragged = null; });
+  }
 })();

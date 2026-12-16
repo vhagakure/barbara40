@@ -1,3 +1,4 @@
+import { loadSeating, saveSeating, seatingTables } from './seating-plan.js';
 import { guestWorkbook } from './guest-workbook.js';
 
 const maxVideoSize = 64 * 1024 * 1024;
@@ -493,7 +494,7 @@ async function organizerPage(env, view, saved = '') {
 </header>
 <nav aria-label="Sezioni organizzazione" class="org-navigation">
   <a href="#per-la-sala">Per la sala</a><a href="#partecipazione">Partecipazione</a>
-  <a href="#auguri">Auguri</a><a href="#musica">Musica</a>
+  <a href="#auguri">Auguri</a><a href="#musica">Musica</a><a href="/organizzazione/tavoli">Tavoli</a>
 </nav>
 <section id="per-la-sala" class="org-panel" data-admin-list>
   <header class="org-panel-header">
@@ -515,7 +516,8 @@ async function organizerPage(env, view, saved = '') {
   <header class="org-panel-header">
     <div><h2>Partecipazione</h2><p>${rsvps.length} risposte registrate</p></div>
     <div class="org-guest-actions">
-      <a class="action calendar-link" href="/organizzazione?export=ospiti">Scarica lista ospiti (Excel)</a>
+      <a class="action calendar-link" href="/organizzazione/tavoli">Assegna tavoli</a>
+      <a class="text-link calendar-link" href="/organizzazione?export=ospiti">Scarica lista ospiti (Excel)</a>
       <a class="text-link calendar-link" href="/organizzazione/risposte/nuova">Aggiungi ospite</a>
     </div>
   </header>
@@ -556,6 +558,149 @@ async function organizerPage(env, view, saved = '') {
 </section>
 </main></body></html>`;
   return new Response(page, { headers: { 'Content-Type': 'text/html; charset=utf-8', ...privateHeaders } });
+}
+
+const tableLabels = { '': 'Da assegnare', A: 'Tavolo A', B: 'Tavolo B', C: 'Tavolo C' };
+
+async function confirmedTableGuests(db) {
+  const { results } = await db.prepare(`
+    SELECT rowid AS id, guest_name AS name, companions, companion_names AS companionNames, children,
+      table_code AS tableCode
+    FROM rsvps WHERE attendance = 'yes' ORDER BY guest_name COLLATE NOCASE, rowid
+  `).all();
+  return results;
+}
+
+function seatingChart({ plan, revision, tables }) {
+  const tableViews = seatingTables.map(table => {
+    const chairs = plan[table].map((member, index) => {
+      const name = member ? tables[table].get(member) : '';
+      const seatLabel = 'Posto ' + (index + 1);
+      const initials = name.trim().split(/\s+/).slice(0, 2).map(word => Array.from(word)[0] || '').join('').toLocaleUpperCase('it');
+      return `<button type="button" class="seat-chair" data-seat="${index}" data-seat-name="${escapeHtml(name)}"
+        data-seat-label="${seatLabel}" draggable="${Boolean(name)}" aria-pressed="false"
+        aria-label="${seatLabel} · ${escapeHtml(name || 'libero')}" title="${escapeHtml(name || seatLabel + ' libero')}"
+        ${name ? 'data-occupied' : ''}>
+        <span class="seat-dot" aria-hidden="true">${escapeHtml(initials)}</span><span class="seat-name" aria-hidden="true">${escapeHtml(name)}</span>
+      </button>`;
+    });
+    const side = parity => chairs.filter((_, index) => index % 2 === parity).join('');
+    const occupied = tables[table].size;
+    return `<section class="seat-map" data-seat-table="${table}" aria-labelledby="seat-title-${table}">
+      <h3 id="seat-title-${table}">Tavolo ${table}</h3>
+      <div class="seat-map-scroll" tabindex="0" aria-label="Pianta del tavolo ${table}">
+        <div class="seat-map-inner" style="--seat-columns:${chairs.length / 2}">
+          <div class="seat-side">${side(0)}</div>
+          <div class="seat-table-surface"><strong>${occupied} di ${chairs.length}</strong><span>posti assegnati</span></div>
+          <div class="seat-side">${side(1)}</div>
+        </div>
+      </div>
+    </section>`;
+  }).join('');
+  return `<section class="org-panel seat-plans" id="pianta-tavoli" aria-labelledby="seat-plan-title" data-seating-plan data-revision="${revision}">
+    <header class="org-panel-header"><div><h2 id="seat-plan-title">Pianta dei tavoli</h2>
+      <p>Trascina una persona su un altro posto dello stesso tavolo. Puoi anche selezionare la persona e poi il posto di destinazione.</p></div></header>
+    <p class="seat-feedback" data-seat-feedback role="status"></p>
+    ${tableViews}
+  </section>`;
+}
+
+async function tablesPage(db, { saved = 0, message = '', status = 200 } = {}) {
+  const seating = await loadSeating(db, confirmedTableGuests);
+  const { guests } = seating;
+  const totals = { '': 0, A: 0, B: 0, C: 0 };
+  const filterOptions = Object.entries(tableLabels).map(([code, label]) =>
+    `<option value="${code || 'unassigned'}">${label}</option>`).join('');
+  const rows = guests.map(guest => {
+    const seats = 1 + guest.companions + guest.children;
+    totals[guest.tableCode] += seats;
+    const label = guest.companionNames || (guest.companions === 1 ? '1 accompagnatore' : guest.companions + ' accompagnatori');
+    const options = Object.entries(tableLabels).map(([code, name]) =>
+      `<option value="${code}"${guest.tableCode === code ? ' selected' : ''}>${name}</option>`).join('');
+    return `<li id="ospite-${guest.id}" data-admin-item data-kinds="${guest.tableCode || 'unassigned'}"
+      data-search="${escapeHtml(guest.name + ' ' + guest.companionNames)}">
+      <div>
+        <strong>${escapeHtml(guest.name)}</strong>
+        <p>${seats} ${seats === 1 ? 'posto' : 'posti'}${guest.companions ? ' · ' + escapeHtml(label) : ''}
+          ${guest.children ? ' · ' + guest.children + (guest.children === 1 ? ' bambino' : ' bambini') : ''}</p>
+        ${saved === guest.id ? '<span role="status" class="org-status org-yes">Assegnazione salvata</span>' : ''}
+      </div>
+      <form class="org-table-form" method="post" action="/organizzazione/tavoli#ospite-${guest.id}">
+        <input type="hidden" name="id" value="${guest.id}">
+        <input type="hidden" name="previous" value="${guest.tableCode}">
+        <label><span class="visually-hidden">Tavolo per ${escapeHtml(guest.name)}</span><select name="table">${options}</select></label>
+        <button type="submit" class="action" aria-label="Salva tavolo per ${escapeHtml(guest.name)}">Salva</button>
+      </form>
+    </li>`;
+  }).join('');
+  const chips = [
+    ['Persone attese', Object.values(totals).reduce((sum, count) => sum + count, 0)],
+    ['Tavolo A', totals.A], ['Tavolo B', totals.B], ['Tavolo C', totals.C], ['Posti da assegnare', totals['']]
+  ].map(([label, count]) => `<div><dt>${label}</dt><dd>${count}</dd></div>`).join('');
+  const page = `<!doctype html>
+<html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tavoli · Organizzazione</title><link rel="stylesheet" href="${adminAssets}/invito-v5.css">
+<link rel="stylesheet" href="${adminAssets}/organizzazione.css"><script defer src="${adminAssets}/organizzazione.js"></script></head>
+<body><header class="site-header org-header"><a class="brand" href="/organizzazione#partecipazione">Torna a Organizzazione</a></header>
+<main class="page-width organizer-page">
+  <header class="org-overview org-tables">
+    <h1>Tavoli</h1>
+    <p>Assegna ogni gruppo a un tavolo. Accompagnatori e bambini contano come un posto ciascuno.</p>
+    <dl class="organizer-stats">${chips}</dl>
+    <a class="calendar-link seat-map-link" href="#pianta-tavoli">Vai alla pianta dei tavoli</a>
+  </header>
+  <section class="org-panel org-table-list" aria-labelledby="titolo-assegnazioni" data-admin-list>
+    <header class="org-panel-header"><h2 id="titolo-assegnazioni">Assegnazioni</h2></header>
+    ${message ? `<p class="org-edit-message" role="alert">${escapeHtml(message)}</p>` : ''}
+    ${rows ? `
+    <div class="org-tools" hidden>
+      <label>Cerca ospite o accompagnatore <input type="search" data-admin-query></label>
+      <label>Mostra <select data-admin-kind><option value="">Tutti gli ospiti confermati</option>${filterOptions}</select></label>
+    </div>
+    <p class="org-results" data-admin-count aria-live="polite" hidden></p>
+    <ul class="org-guests">${rows}</ul>` : '<p class="org-empty">Nessun ospite confermato.</p>'}
+  </section>
+  ${seatingChart(seating)}
+</main></body></html>`;
+  return new Response(page, { status, headers: { ...privateHeaders, 'Content-Type': 'text/html; charset=utf-8' } });
+}
+
+async function moveSeat(request, db) {
+  const fields = await request.json().catch(() => null);
+  const { table, from, to, revision } = fields ?? {};
+  if (!seatingTables.includes(table) || ![from, to, revision].every(Number.isSafeInteger) ||
+      from < 0 || to < 0 || from === to || revision < 0) {
+    return reject('Seleziona due posti dello stesso tavolo.', 400);
+  }
+  const current = await loadSeating(db, confirmedTableGuests);
+  if (revision !== current.revision) return reject('La pianta è stata aggiornata. Ricarica la pagina per vedere la nuova disposizione.', 409);
+  const seats = current.plan[table];
+  if (!seats[from] || to >= seats.length) return reject('Il posto scelto non è disponibile.', 400);
+  [seats[from], seats[to]] = [seats[to], seats[from]];
+  const saved = await saveSeating(db, current.plan, revision);
+  return saved ? json(saved) : reject('La pianta è stata aggiornata. Ricarica la pagina e riprova.', 409);
+}
+
+async function saveTable(request, db) {
+  const form = await request.formData().catch(() => null);
+  const id = Number(form?.get('id'));
+  const previous = form?.get('previous');
+  const table = form?.get('table');
+  if (!Number.isSafeInteger(id) || id < 1 || typeof previous !== 'string' || typeof table !== 'string' ||
+      !Object.hasOwn(tableLabels, previous) || !Object.hasOwn(tableLabels, table)) {
+    return tablesPage(db, { status: 400, message: 'Controlla il tavolo selezionato e riprova.' });
+  }
+  const updated = await db.prepare(`
+    UPDATE rsvps SET table_code = ?
+    WHERE rowid = ? AND attendance = 'yes' AND (table_code = ? OR table_code = ?)
+    RETURNING rowid AS id
+  `).bind(table, id, previous, table).first();
+  if (!updated) return tablesPage(db, {
+    status: 409, message: 'La conferma o il tavolo sono cambiati. Controlla l’elenco aggiornato prima di riprovare.'
+  });
+  return new Response(null, {
+    status: 303, headers: { ...privateHeaders, Location: '/organizzazione/tavoli?salvato=' + id + '#ospite-' + id }
+  });
 }
 
 function replyEditor(row, message = '', status = 200, draft = null) {
@@ -897,6 +1042,11 @@ async function route(request, env) {
     const saved = url.searchParams.get('salvata');
     return organizerPage(env, url.searchParams.get('export') || url.searchParams.get('stato'),
       ['1', 'nuova'].includes(saved) ? saved : '');
+  }
+  if (path === '/organizzazione/tavoli/posti' && method === 'POST') return moveSeat(request, env.DB);
+  if (path === '/organizzazione/tavoli') {
+    if (method === 'GET') return tablesPage(env.DB, { saved: Number(url.searchParams.get('salvato')) });
+    if (method === 'POST') return saveTable(request, env.DB);
   }
   if (path === '/organizzazione/risposte/nuova' && (method === 'GET' || method === 'POST')) {
     return addReply(request, env.DB);
