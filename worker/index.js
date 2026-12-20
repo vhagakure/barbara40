@@ -581,21 +581,29 @@ function seatingChart({ plan, revision, tables, members }) {
         ${name || typeof position !== 'string' ? '' : '<span class="seat-head-caption" aria-hidden="true">Capotavola</span>'}
       </button>`;
     }
-    const chairs = seats.map((member, index) => {
-      const pair = index - index % 2;
-      const column = pair / 2 + 1;
-      const compactColumn = visibleColumns.indexOf(pair) + 1;
-      return chair(member, index, 'Posto ' + (index + 1),
-        `style="--seat-column:${column};--seat-compact-column:${compactColumn}"`);
-    });
-    const side = parity => chairs.filter((_, index) => index % 2 === parity).join('');
+    const side = parity => visibleColumns.map((pair, column) => {
+      const index = pair + parity;
+      return chair(seats[index], index, 'Posto ' + (index + 1), `style="--seat-column:${column + 1}"`);
+    }).join('');
+    const extraSide = (parity, label) => {
+      const position = seats.length + parity;
+      return `<button type="button" class="seat-extra-target"
+        data-seat="${position}" data-seat-name="" data-seat-label="Posto ${position + 1}"
+        aria-label="Aggiungi posto, ${label.toLocaleLowerCase('it')}">+ ${label}</button>`;
+    };
     const [leftHead, rightHead] = headSeatKeys.map((position, index) =>
       chair(plan.heads[table][index], position, headSeatLabels[index], `data-head-seat="${position}"`));
     const occupied = tableOccupants(plan, table).length;
     return `<section class="seat-map" data-seat-table="${table}" data-seat-table-name="${escapeHtml(tableName)}" aria-labelledby="seat-title-${table}">
-      <h3 id="seat-title-${table}">${escapeHtml(tableName)}</h3>
+      <div class="seat-map-heading">
+        <h3 id="seat-title-${table}">${escapeHtml(tableName)}</h3>
+        <div class="seat-extra-targets" aria-label="Nuovi posti laterali">
+          ${extraSide(0, 'Lato superiore')}
+          ${extraSide(1, 'Lato inferiore')}
+        </div>
+      </div>
       <div class="seat-map-scroll" tabindex="0" aria-label="Pianta del tavolo ${escapeHtml(tableName)}">
-        <div class="seat-map-inner" style="--seat-full-columns:${chairs.length / 2};--seat-compact-columns:${Math.max(1, visibleColumns.length)}">
+        <div class="seat-map-inner" style="--seat-columns:${Math.max(1, visibleColumns.length)}">
           <div class="seat-side seat-side-top">${side(0)}</div>
           ${leftHead}
           <div class="seat-table-surface"><strong>${occupied}</strong><span>${occupied === 1 ? 'posto assegnato' : 'posti assegnati'}</span></div>
@@ -859,18 +867,20 @@ async function moveSeat(request, db) {
   }
   const current = await loadSeating(db, confirmedTableGuests);
   if (revision !== current.revision) return reject('La pianta è stata aggiornata. Ricarica la pagina per vedere la nuova disposizione.', 409);
-  function seatAt(table, position) {
+  function seatAt(table, position, extend = false) {
     if (!Object.hasOwn(current.plan.seats, table)) return null;
     const head = headSeatKeys.indexOf(position);
     const slots = head === -1 ? current.plan.seats[table] : current.plan.heads[table];
     const index = head === -1 ? position : head;
-    return index < slots.length ? { slots, index } : null;
+    // A lateral add target may open exactly one new pair at the end of the table.
+    const exists = index < slots.length || (extend && head === -1 && index <= slots.length + 1);
+    return exists ? { slots, index } : null;
   }
   const source = seatAt(fromTable, from);
-  const target = seatAt(toTable, to);
+  const target = seatAt(toTable, to, true);
   if (!source?.slots[source.index] || !target) return reject('Il posto scelto non è disponibile.', 400);
   const movedToFreeSeat = !target.slots[target.index];
-  [source.slots[source.index], target.slots[target.index]] = [target.slots[target.index], source.slots[source.index]];
+  [source.slots[source.index], target.slots[target.index]] = [target.slots[target.index] ?? null, source.slots[source.index]];
   const refresh = movedToFreeSeat || fromTable !== toTable || headSeatKeys.includes(from) || headSeatKeys.includes(to);
   for (const table of new Set([fromTable, toTable])) current.plan.seats[table] = sizeTable(current.plan.seats[table]);
   const saved = await saveSeating(db, current.plan, revision, toTable);

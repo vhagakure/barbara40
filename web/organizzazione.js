@@ -77,6 +77,7 @@
     const feedback = seatingPlan.querySelector('[data-seat-feedback]');
     let selected;
     let dragged;
+    let dropTarget;
     let saving = false;
     const savedView = history.state?.seatingView;
     if (savedView) {
@@ -93,6 +94,13 @@
 
     function updateSeatTargets() {
       seatingPlan.toggleAttribute('data-seat-moving', Boolean(selected || dragged));
+    }
+
+    function highlightDropTarget(seat) {
+      if (seat === dropTarget) return;
+      dropTarget?.removeAttribute('data-seat-drop');
+      dropTarget = seat;
+      dropTarget?.setAttribute('data-seat-drop', '');
     }
 
     function selectSeat(seat) {
@@ -174,16 +182,27 @@
       selectSeat(null);
       feedback.textContent = '';
     });
+    seatingPlan.addEventListener('selectstart', event => {
+      if (event.target.closest('[data-seat]')) event.preventDefault();
+    });
     seatingPlan.addEventListener('dragstart', event => {
       const seat = event.target.closest('[data-seat]');
       if (saving || !seat?.dataset.seatName) { event.preventDefault(); return; }
       dragged = seat;
-      updateSeatTargets();
+      selectSeat(null);
       event.dataTransfer.setData('text/plain', seat.dataset.seatLabel);
       event.dataTransfer.effectAllowed = 'move';
     });
     seatingPlan.addEventListener('dragover', event => {
-      if (dragged && event.target.closest('[data-seat]')) event.preventDefault();
+      if (!dragged) return;
+      const seat = event.target.closest('[data-seat]');
+      highlightDropTarget(seat && seat !== dragged ? seat : null);
+      if (!dropTarget) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'move';
+    });
+    seatingPlan.addEventListener('dragleave', event => {
+      if (dropTarget && !dropTarget.contains(event.relatedTarget)) highlightDropTarget(null);
     });
     seatingPlan.addEventListener('drop', event => {
       const seat = event.target.closest('[data-seat]');
@@ -191,10 +210,12 @@
       event.preventDefault();
       move(dragged, seat);
       dragged = null;
+      highlightDropTarget(null);
       updateSeatTargets();
     });
     seatingPlan.addEventListener('dragend', () => {
       dragged = null;
+      highlightDropTarget(null);
       updateSeatTargets();
     });
   }
