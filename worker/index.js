@@ -1,4 +1,4 @@
-import { loadSeating, saveSeating, sizeTable } from './seating-plan.js';
+import { headSeatKeys, loadSeating, saveSeating, sizeTable, tableOccupants } from './seating-plan.js';
 import { guestWorkbook } from './guest-workbook.js';
 
 const maxVideoSize = 64 * 1024 * 1024;
@@ -563,41 +563,51 @@ function occupiedSeatColumns(seats) {
   return seats.flatMap((member, index) => index % 2 === 0 && (member || seats[index + 1]) ? [index] : []);
 }
 
+const headSeatLabels = ['Capotavola sinistro', 'Capotavola destro'];
+
 function seatingChart({ plan, revision, tables, members }) {
   const tableViews = tables.map(({ id: table, name: tableName }) => {
     const seats = plan.seats[table];
     const visibleColumns = occupiedSeatColumns(seats);
-    const chairs = seats.map((member, index) => {
-      const pair = index - index % 2;
-      const column = pair / 2 + 1;
-      const compactColumn = visibleColumns.indexOf(pair) + 1;
+    function chair(member, position, seatLabel, layout = '') {
       const name = members.get(member)?.name ?? '';
-      const seatLabel = 'Posto ' + (index + 1);
       const initials = name.trim().split(/\s+/).slice(0, 2).map(word => Array.from(word)[0] || '').join('').toLocaleUpperCase('it');
-      return `<button type="button" class="seat-chair" style="--seat-column:${column};--seat-compact-column:${compactColumn}"
-        data-seat="${index}" data-seat-name="${escapeHtml(name)}"
+      return `<button type="button" class="seat-chair" ${layout}
+        data-seat="${position}" data-seat-name="${escapeHtml(name)}"
         data-seat-label="${seatLabel}" draggable="${Boolean(name)}" aria-pressed="false"
         aria-label="${seatLabel} · ${escapeHtml(name || 'libero')}" title="${escapeHtml(name || seatLabel + ' libero')}"
         ${name ? 'data-occupied' : ''}>
         <span class="seat-dot" aria-hidden="true">${escapeHtml(initials)}</span><span class="seat-name" aria-hidden="true">${escapeHtml(name)}</span>
+        ${name || typeof position !== 'string' ? '' : '<span class="seat-head-caption" aria-hidden="true">Capotavola</span>'}
       </button>`;
+    }
+    const chairs = seats.map((member, index) => {
+      const pair = index - index % 2;
+      const column = pair / 2 + 1;
+      const compactColumn = visibleColumns.indexOf(pair) + 1;
+      return chair(member, index, 'Posto ' + (index + 1),
+        `style="--seat-column:${column};--seat-compact-column:${compactColumn}"`);
     });
     const side = parity => chairs.filter((_, index) => index % 2 === parity).join('');
-    const occupied = plan.seats[table].filter(Boolean).length;
+    const [leftHead, rightHead] = headSeatKeys.map((position, index) =>
+      chair(plan.heads[table][index], position, headSeatLabels[index], `data-head-seat="${position}"`));
+    const occupied = tableOccupants(plan, table).length;
     return `<section class="seat-map" data-seat-table="${table}" data-seat-table-name="${escapeHtml(tableName)}" aria-labelledby="seat-title-${table}">
       <h3 id="seat-title-${table}">${escapeHtml(tableName)}</h3>
       <div class="seat-map-scroll" tabindex="0" aria-label="Pianta del tavolo ${escapeHtml(tableName)}">
         <div class="seat-map-inner" style="--seat-full-columns:${chairs.length / 2};--seat-compact-columns:${Math.max(1, visibleColumns.length)}">
-          <div class="seat-side">${side(0)}</div>
+          <div class="seat-side seat-side-top">${side(0)}</div>
+          ${leftHead}
           <div class="seat-table-surface"><strong>${occupied}</strong><span>${occupied === 1 ? 'posto assegnato' : 'posti assegnati'}</span></div>
-          <div class="seat-side">${side(1)}</div>
+          ${rightHead}
+          <div class="seat-side seat-side-bottom">${side(1)}</div>
         </div>
       </div>
     </section>`;
   }).join('');
   return `<section class="org-panel seat-plans" id="pianta-tavoli" aria-labelledby="seat-plan-title" data-seating-plan data-revision="${revision}">
     <header class="org-panel-header"><div><h2 id="seat-plan-title">Pianta dei tavoli</h2>
-      <p>Trascina una persona su un posto libero, anche a un altro tavolo. Su un posto occupato, le due persone si scambiano. Puoi anche toccare la persona e poi il posto.</p></div>
+      <p>Trascina una persona sul posto che preferisci, anche a capotavola o a un altro tavolo. Su un posto occupato, le due persone si scambiano. Puoi anche toccare la persona e poi il posto.</p></div>
       <a class="action calendar-link" href="/organizzazione/tavoli/stampa">Stampa piantine (PDF)</a></header>
     <p class="seat-feedback" data-seat-feedback role="status"></p>
     ${tableViews || '<p class="org-empty">Aggiungi un tavolo per iniziare.</p>'}
@@ -611,11 +621,12 @@ async function printSeatingPlan(db) {
   const sheets = [];
   for (const { id, name } of tables) {
     const seats = plan.seats[id];
-    const occupied = seats.filter(Boolean).length;
+    const occupied = tableOccupants(plan, id).length;
     if (!occupied) continue;
     const columns = occupiedSeatColumns(seats);
-    const totalSheets = Math.ceil(columns.length / columnsPerSheet);
-    for (let offset = 0; offset < columns.length; offset += columnsPerSheet) {
+    const totalSheets = Math.max(1, Math.ceil(columns.length / columnsPerSheet));
+    for (let sheet = 0; sheet < totalSheets; sheet++) {
+      const offset = sheet * columnsPerSheet;
       const portion = columns.slice(offset, offset + columnsPerSheet);
       const side = parity => portion.map(first => {
         const index = first + parity;
@@ -623,15 +634,24 @@ async function printSeatingPlan(db) {
         return occupant ? `<li><span class="seat-number">${index + 1}</span>
           <span>${escapeHtml(occupant)}</span></li>` : '<li aria-hidden="true"></li>';
       }).join('');
+      function head(index, placement) {
+        const name = members.get(plan.heads[id][index])?.name;
+        return name ? `<div class="print-head print-head-${placement}">
+          <span>${headSeatLabels[index]}</span><strong>${escapeHtml(name)}</strong></div>` : '';
+      }
+      const left = sheet === 0 ? head(0, 'start') : '';
+      const right = sheet === totalSheets - 1 ? head(1, 'end') : '';
       sheets.push(`<article class="print-sheet">
         <header class="sheet-heading"><div><p>Barbara · 40 anni</p><h2>${escapeHtml(name)}</h2></div>
           <p>${occupied} ${occupied === 1 ? 'persona assegnata' : 'persone assegnate'}
-            ${totalSheets > 1 ? ' · Parte ' + (offset / columnsPerSheet + 1) + ' di ' + totalSheets : ''}</p>
+            ${totalSheets > 1 ? ' · Parte ' + (sheet + 1) + ' di ' + totalSheets : ''}</p>
         </header>
-        <div class="print-diagram" style="--seat-columns:${portion.length}">
+        <div class="print-diagram" style="--seat-columns:${Math.max(1, portion.length)};--head-start:${left ? '27mm' : '0mm'};--head-end:${right ? '27mm' : '0mm'}">
           <ol class="print-side print-side-top" aria-label="Posti sul primo lato">${side(0)}</ol>
+          ${left}
           <div class="print-table">${escapeHtml(name)}</div>
-          <ol class="print-side" aria-label="Posti sul secondo lato">${side(1)}</ol>
+          ${right}
+          <ol class="print-side print-side-bottom" aria-label="Posti sul secondo lato">${side(1)}</ol>
         </div>
       </article>`);
     }
@@ -654,13 +674,21 @@ async function printSeatingPlan(db) {
   .sheet-heading { display: flex; justify-content: space-between; align-items: end; gap: 5mm; padding-bottom: 4mm; border-bottom: 1px solid #966c60; }
   .sheet-heading p { margin: 0; color: #5c4842; }
   h2 { margin: 0; color: #5e2430; font: 25pt/1.2 Georgia, serif; overflow-wrap: anywhere; }
-  .print-diagram { display: grid; width: min(100%, calc(var(--seat-columns) * 30mm)); margin: 7mm auto; gap: 3mm; }
-  .print-side { display: grid; grid-template-columns: repeat(var(--seat-columns), minmax(0, 1fr)); gap: 1mm; list-style: none; margin: 0; padding: 0; }
-  .print-side-top { align-items: end; }
+  .print-diagram {
+    display: grid; grid-template-columns: var(--head-start) minmax(0, 1fr) var(--head-end); row-gap: 3mm;
+    width: min(100%, calc(var(--seat-columns) * 30mm + var(--head-start) + var(--head-end))); margin: 7mm auto;
+  }
+  .print-side { grid-column: 2; display: grid; grid-template-columns: repeat(var(--seat-columns), minmax(0, 1fr)); gap: 1mm; list-style: none; margin: 0; padding: 0; }
+  .print-side-top { grid-row: 1; align-items: end; }
+  .print-side-bottom { grid-row: 3; }
+  .print-head { grid-row: 2; align-self: center; display: grid; justify-items: center; padding: 0 1mm; text-align: center; overflow-wrap: anywhere; font-size: 9pt; }
+  .print-head span { font-size: 7.5pt; color: #5e2430; }
+  .print-head-start { grid-column: 1; }
+  .print-head-end { grid-column: 3; }
   .print-side li { display: grid; align-content: start; justify-items: center; gap: 1mm; padding: 1mm .35mm; text-align: center; overflow-wrap: anywhere; font-size: 9pt; }
   .print-side-top li { align-content: end; }
   .seat-number { display: grid; place-items: center; border: 1px solid #86645a; border-radius: 50%; min-width: 6mm; min-height: 6mm; font-size: 8pt; font-weight: 700; }
-  .print-table { display: grid; place-items: center; padding: 4mm; min-height: 19mm; border: 1px solid #704137; border-radius: 3mm; color: #5e2430; font-weight: 700; text-align: center; overflow-wrap: anywhere; }
+  .print-table { grid-column: 2; grid-row: 2; display: grid; place-items: center; padding: 4mm; min-height: 19mm; border: 1px solid #704137; border-radius: 3mm; color: #5e2430; font-weight: 700; text-align: center; overflow-wrap: anywhere; }
   .print-empty { padding: 1rem; }
   @media print {
     body { background: white; }
@@ -717,11 +745,11 @@ async function tablesPage(db, { saved = 0, message = '', bulk = {}, status = 200
   }).join('');
   const chips = [
     ['Persone attese', seating.members.size],
-    ...tables.map(({ id, name }) => [name, seating.plan.seats[id].filter(Boolean).length]),
+    ...tables.map(({ id, name }) => [name, tableOccupants(seating.plan, id).length]),
     ['Posti da assegnare', unassigned]
   ].map(([label, count]) => `<div><dt>${escapeHtml(label)}</dt><dd>${count}</dd></div>`).join('');
   const manageableTables = tables.map(({ id, name }) => `<li><strong>${escapeHtml(name)}</strong>
-    ${seating.plan.seats[id].some(Boolean) ? '' : `<form method="post" action="/organizzazione/tavoli/rimuovi">
+    ${tableOccupants(seating.plan, id).length ? '' : `<form method="post" action="/organizzazione/tavoli/rimuovi">
       <input type="hidden" name="table" value="${id}">
       <button class="text-link calendar-link" type="submit" aria-label="Rimuovi ${escapeHtml(name)}">Rimuovi tavolo vuoto</button>
     </form>`}</li>`).join('');
@@ -779,9 +807,8 @@ async function tablesPage(db, { saved = 0, message = '', bulk = {}, status = 200
 function tableAssignments({ plan, members }) {
   const assignments = new Map();
   let assigned = 0;
-  for (const [table, seats] of Object.entries(plan.seats)) {
-    for (const member of seats) {
-      if (!member) continue;
+  for (const table of Object.keys(plan.seats)) {
+    for (const member of tableOccupants(plan, table)) {
       const { id } = members.get(member).guest;
       if (!assignments.has(id)) assignments.set(id, []);
       assignments.get(id).push(table);
@@ -805,7 +832,7 @@ async function changeTableList(request, db, create) {
   } else {
     const table = form?.get('table');
     const current = await loadSeating(db, confirmedTableGuests);
-    if (typeof table !== 'string' || !Object.hasOwn(current.plan.seats, table) || current.plan.seats[table].some(Boolean)) {
+    if (typeof table !== 'string' || !Object.hasOwn(current.plan.seats, table) || tableOccupants(current.plan, table).length > 0) {
       return tablesPage(db, { status: 409, message: 'Puoi rimuovere soltanto un tavolo vuoto.' });
     }
     const removed = await db.prepare(`
@@ -825,22 +852,27 @@ async function changeTableList(request, db, create) {
 async function moveSeat(request, db) {
   const fields = await request.json().catch(() => null);
   const { fromTable, toTable, from, to, revision } = fields ?? {};
-  if (typeof fromTable !== 'string' || typeof toTable !== 'string' || ![from, to, revision].every(Number.isSafeInteger) ||
-      from < 0 || to < 0 || (fromTable === toTable && from === to) || revision < 0) {
+  const validSeat = position => headSeatKeys.includes(position) || (Number.isSafeInteger(position) && position >= 0);
+  if (typeof fromTable !== 'string' || typeof toTable !== 'string' || !validSeat(from) || !validSeat(to) ||
+      (fromTable === toTable && from === to) || !Number.isSafeInteger(revision) || revision < 0) {
     return reject('Seleziona due posti della pianta.', 400);
   }
   const current = await loadSeating(db, confirmedTableGuests);
   if (revision !== current.revision) return reject('La pianta è stata aggiornata. Ricarica la pagina per vedere la nuova disposizione.', 409);
-  const source = Object.hasOwn(current.plan.seats, fromTable) && current.plan.seats[fromTable];
-  const target = Object.hasOwn(current.plan.seats, toTable) && current.plan.seats[toTable];
-  if (!source?.[from] || !target || to >= target.length) return reject('Il posto scelto non è disponibile.', 400);
-  const movedToFreeSeat = !target[to];
-  [source[from], target[to]] = [target[to], source[from]];
-  const resizedSource = sizeTable(source);
-  const resizedTarget = sizeTable(target);
-  const refresh = movedToFreeSeat || fromTable !== toTable || resizedSource.length !== source.length || resizedTarget.length !== target.length;
-  current.plan.seats[fromTable] = resizedSource;
-  current.plan.seats[toTable] = resizedTarget;
+  function seatAt(table, position) {
+    if (!Object.hasOwn(current.plan.seats, table)) return null;
+    const head = headSeatKeys.indexOf(position);
+    const slots = head === -1 ? current.plan.seats[table] : current.plan.heads[table];
+    const index = head === -1 ? position : head;
+    return index < slots.length ? { slots, index } : null;
+  }
+  const source = seatAt(fromTable, from);
+  const target = seatAt(toTable, to);
+  if (!source?.slots[source.index] || !target) return reject('Il posto scelto non è disponibile.', 400);
+  const movedToFreeSeat = !target.slots[target.index];
+  [source.slots[source.index], target.slots[target.index]] = [target.slots[target.index], source.slots[source.index]];
+  const refresh = movedToFreeSeat || fromTable !== toTable || headSeatKeys.includes(from) || headSeatKeys.includes(to);
+  for (const table of new Set([fromTable, toTable])) current.plan.seats[table] = sizeTable(current.plan.seats[table]);
   const saved = await saveSeating(db, current.plan, revision, toTable);
   return saved ? json({ ...saved, refresh }) : reject('La pianta è stata aggiornata. Ricarica la pagina e riprova.', 409);
 }

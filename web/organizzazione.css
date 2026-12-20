@@ -197,14 +197,30 @@ body { background: #f6efe6; }
 .seat-map-scroll { overflow-x: auto; padding: .3rem .15rem .55rem; }
 .seat-map-inner {
   --seat-columns: var(--seat-compact-columns);
-  width: calc(var(--seat-columns) * 4.65rem);
-  min-width: min(100%, 12rem);
+  --head-start-width: 0rem;
+  --head-end-width: 0rem;
+  display: grid;
+  grid-template-columns: var(--head-start-width) minmax(0, 1fr) var(--head-end-width);
+  width: calc(var(--seat-columns) * 4.65rem + var(--head-start-width) + var(--head-end-width));
+  min-width: min(100%, calc(12rem + var(--head-start-width) + var(--head-end-width)));
 }
-[data-seat-moving] .seat-map-inner { --seat-columns: var(--seat-full-columns); }
+.seat-map-inner:has([data-head-seat="head-start"][data-occupied]) { --head-start-width: 4.65rem; }
+.seat-map-inner:has([data-head-seat="head-end"][data-occupied]) { --head-end-width: 4.65rem; }
+[data-seat-moving] .seat-map-inner {
+  --seat-columns: var(--seat-full-columns);
+  --head-start-width: 4.65rem;
+  --head-end-width: 4.65rem;
+}
 .seat-plans:not([data-seat-moving]) .seat-chair:not([data-occupied]) { display: none; }
 .seat-chair { grid-column: var(--seat-compact-column); grid-row: 1; }
 [data-seat-moving] .seat-chair { grid-column: var(--seat-column); }
-.seat-side { display: grid; grid-template-columns: repeat(var(--seat-columns), minmax(0, 1fr)); gap: .22rem; }
+.seat-side { grid-column: 2; display: grid; grid-template-columns: repeat(var(--seat-columns), minmax(0, 1fr)); gap: .22rem; }
+.seat-side-top { grid-row: 1; }
+.seat-side-bottom { grid-row: 3; }
+.seat-map-inner .seat-chair[data-head-seat] { grid-row: 2; align-self: center; align-content: center; min-width: 0; }
+.seat-map-inner .seat-chair[data-head-seat="head-start"] { grid-column: 1; }
+.seat-map-inner .seat-chair[data-head-seat="head-end"] { grid-column: 3; }
+.seat-head-caption { font: .67rem/1.1 var(--sans); color: #f9ccaa; }
 .seat-chair {
   display: grid;
   align-content: start;
@@ -233,6 +249,8 @@ body { background: #f6efe6; }
 .seat-chair[aria-pressed="true"] .seat-dot { outline: 2px solid #fff3e5; outline-offset: 2px; }
 .seat-name { font: .81rem/1.17 var(--sans); overflow-wrap: anywhere; }
 .seat-table-surface {
+  grid-column: 2;
+  grid-row: 2;
   display: grid;
   justify-items: center;
   gap: .12rem;

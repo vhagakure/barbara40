@@ -113,6 +113,10 @@
       seat.toggleAttribute('data-occupied', Boolean(name));
     }
 
+    function seatPosition(seat) {
+      return seat.hasAttribute('data-head-seat') ? seat.dataset.seat : Number(seat.dataset.seat);
+    }
+
     async function move(from, to) {
       if (saving || from === to) return;
       const source = from.closest('[data-seat-table]');
@@ -126,7 +130,7 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             fromTable: source.dataset.seatTable, toTable: target.dataset.seatTable,
-            from: Number(from.dataset.seat), to: Number(to.dataset.seat),
+            from: seatPosition(from), to: seatPosition(to),
             revision: Number(seatingPlan.dataset.revision)
           })
         });

@@ -1,3 +1,9 @@
+export const headSeatKeys = ['head-start', 'head-end'];
+
+export function tableOccupants(plan, table) {
+  return [...plan.seats[table], ...plan.heads[table]].filter(Boolean);
+}
+
 async function activeTables(db) {
   const { results } = await db.prepare('SELECT id, name FROM banquet_tables WHERE active = 1 ORDER BY rowid').all();
   return results;
@@ -28,15 +34,19 @@ export function sizeTable(seats) {
 function reconcileSeats(previous, tables, guests, members) {
   const groups = Object.fromEntries(guests.map(guest => [guest.id, guest.seatingRevision]));
   const placed = new Set();
-  const seats = Object.fromEntries(tables.map(({ id }) => [id, (previous.seats?.[id] ?? previous[id] ?? []).map(member => {
+  function preserve(member, table) {
     const person = members.get(member);
     if (!person || placed.has(member)) return null;
     const { guest } = person;
     const version = previous.groups?.[guest.id] ?? 0;
-    if (version !== guest.seatingRevision && guest.tableCode !== id) return null;
+    if (version !== guest.seatingRevision && guest.tableCode !== table) return null;
     placed.add(member);
     return member;
-  })]));
+  }
+  const heads = Object.fromEntries(tables.map(({ id }) => [id, headSeatKeys.map((_, index) =>
+    preserve(previous.heads?.[id]?.[index], id))]));
+  const seats = Object.fromEntries(tables.map(({ id }) => [id,
+    (previous.seats?.[id] ?? previous[id] ?? []).map(member => preserve(member, id))]));
   const waiting = Object.fromEntries(tables.map(({ id }) => [id, []]));
   for (const [member, { guest }] of members) {
     if (!placed.has(member) && Object.hasOwn(waiting, guest.tableCode)) waiting[guest.tableCode].push(member);
@@ -55,7 +65,7 @@ function reconcileSeats(previous, tables, guests, members) {
     }
     seats[id] = sizeTable(current);
   }
-  return { groups, seats };
+  return { groups, seats, heads };
 }
 
 export async function saveSeating(db, plan, revision, destination = null) {
