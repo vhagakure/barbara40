@@ -285,6 +285,26 @@ body { background: #f6efe6; }
 @media (max-width: 700px) {
   .seat-table-surface { justify-items: start; padding-inline: 1rem; }
 }
+.seat-map-imperial { --head-width: 4.65rem; }
+.seat-imperial-end {
+  display: grid;
+  grid-row: 2;
+  grid-template-rows: repeat(2, minmax(3.8rem, auto));
+  gap: .3rem;
+  padding-block: .35rem;
+}
+.seat-imperial-start { grid-column: 1; }
+.seat-imperial-finish { grid-column: 3; }
+.seat-map-imperial .seat-imperial-end > .seat-chair {
+  grid-area: auto;
+  align-content: center;
+  min-width: 0;
+}
+.seat-map-imperial .seat-table-surface {
+  place-content: center;
+  justify-items: center;
+  margin-inline: .25rem;
+}
 
 .org-table-bulk input {
   min-height: 2.75rem;

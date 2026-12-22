@@ -1,4 +1,4 @@
-import { headSeatKeys, loadSeating, recordedCompanionNames, saveSeating, sizeTable, tableOccupants } from './seating-plan.js';
+import { headSeatKeys, imperialSeatLayout, loadSeating, recordedCompanionNames, saveSeating, sizeTable, tableOccupants } from './seating-plan.js';
 import { guestWorkbook } from './guest-workbook.js';
 
 const maxVideoSize = 64 * 1024 * 1024;
@@ -649,11 +649,18 @@ function occupiedSeatColumns(seats) {
 }
 
 const headSeatLabels = ['Capotavola sinistro', 'Capotavola destro'];
+const imperialNumbers = { top: [1, 2, 3], end: [4, 5], bottom: [8, 7, 6], start: [10, 9] };
+
+function imperialLayoutForTable(plan, id, name) {
+  const tableName = name.trim().replace(/^tavolo\s+/i, '').toLocaleLowerCase('it');
+  return tableName === 'rino gaetano' ? imperialSeatLayout(plan, id) : null;
+}
 
 function seatingChart({ plan, revision, tables, members }) {
   const tableViews = tables.map(({ id: table, name: tableName }) => {
     const seats = plan.seats[table];
     const visibleColumns = occupiedSeatColumns(seats);
+    const imperial = imperialLayoutForTable(plan, table, tableName);
     function chair(member, position, seatLabel, layout = '') {
       const name = members.get(member)?.name ?? '';
       const initials = name.trim().split(/\s+/).slice(0, 2).map(word => Array.from(word)[0] || '').join('').toLocaleUpperCase('it');
@@ -678,6 +685,10 @@ function seatingChart({ plan, revision, tables, members }) {
     };
     const [leftHead, rightHead] = headSeatKeys.map((position, index) =>
       chair(plan.heads[table][index], position, headSeatLabels[index], `data-head-seat="${position}"`));
+    const imperialChairs = zone => imperial[zone].map(({ member, position }, index) => {
+      const location = typeof position === 'string' ? `data-head-seat="${position}"` : '';
+      return chair(member, position, 'Posto ' + imperialNumbers[zone][index], `style="--seat-column:${index + 1}" ${location}`);
+    }).join('');
     const occupied = tableOccupants(plan, table).length;
     return `<section class="seat-map" data-seat-table="${table}" data-seat-table-name="${escapeHtml(tableName)}" aria-labelledby="seat-title-${table}">
       <div class="seat-map-heading">
@@ -688,12 +699,12 @@ function seatingChart({ plan, revision, tables, members }) {
         </div>
       </div>
       <div class="seat-map-scroll" tabindex="0" aria-label="Pianta del tavolo ${escapeHtml(tableName)}">
-        <div class="seat-map-inner" style="--seat-columns:${Math.max(1, visibleColumns.length)}">
-          <div class="seat-side seat-side-top">${side(0)}</div>
-          ${leftHead}
+        <div class="seat-map-inner${imperial ? ' seat-map-imperial' : ''}" style="--seat-columns:${imperial ? 3 : Math.max(1, visibleColumns.length)}">
+          <div class="seat-side seat-side-top">${imperial ? imperialChairs('top') : side(0)}</div>
+          ${imperial ? `<div class="seat-imperial-end seat-imperial-start">${imperialChairs('start')}</div>` : leftHead}
           <div class="seat-table-surface"><strong>${occupied}</strong><span>${occupied === 1 ? 'posto assegnato' : 'posti assegnati'}</span></div>
-          ${rightHead}
-          <div class="seat-side seat-side-bottom">${side(1)}</div>
+          ${imperial ? `<div class="seat-imperial-end seat-imperial-finish">${imperialChairs('end')}</div>` : rightHead}
+          <div class="seat-side seat-side-bottom">${imperial ? imperialChairs('bottom') : side(1)}</div>
         </div>
       </div>
     </section>`;
@@ -929,10 +940,35 @@ async function printSeatingPlan(db) {
   const { tables, plan, members } = seating;
   const columnsPerSheet = 16;
   const sheets = [];
+  function sheetFor(name, count, diagram, suffix = '') {
+    const label = count === 1 ? 'persona assegnata' : 'persone assegnate';
+    return `<article class="print-sheet">
+      <header class="sheet-heading"><div><p>Barbara · 40 anni</p><h2>${escapeHtml(name)}</h2></div>
+        <p>${count} ${label}${suffix}</p>
+      </header>
+      ${diagram}
+    </article>`;
+  }
+  function printedPlace(number, occupant) {
+    return `<li><span class="seat-number">${number}</span><span>${escapeHtml(occupant)}</span></li>`;
+  }
   for (const { id, name } of tables) {
     const seats = plan.seats[id];
     const occupied = tableOccupants(plan, id).length;
     if (!occupied) continue;
+    const imperial = imperialLayoutForTable(plan, id, name);
+    if (imperial) {
+      const places = zone => imperial[zone].map(({ member }, index) =>
+        printedPlace(imperialNumbers[zone][index], members.get(member).name)).join('');
+      sheets.push(sheetFor(name, occupied, `<div class="print-diagram print-imperial" style="--seat-columns:3;--head-start:43mm;--head-end:43mm">
+        <ol class="print-side print-side-top" aria-label="Primo lato lungo">${places('top')}</ol>
+        <ol class="print-short print-short-start" aria-label="Lato corto sinistro">${places('start')}</ol>
+        <div class="print-table">${escapeHtml(name)}</div>
+        <ol class="print-short print-short-end" aria-label="Lato corto destro">${places('end')}</ol>
+        <ol class="print-side print-side-bottom" aria-label="Secondo lato lungo">${places('bottom')}</ol>
+      </div>`));
+      continue;
+    }
     const columns = occupiedSeatColumns(seats);
     const totalSheets = Math.max(1, Math.ceil(columns.length / columnsPerSheet));
     for (let sheet = 0; sheet < totalSheets; sheet++) {
@@ -941,8 +977,7 @@ async function printSeatingPlan(db) {
       const side = parity => portion.map(first => {
         const index = first + parity;
         const occupant = members.get(seats[index])?.name;
-        return occupant ? `<li><span class="seat-number">${index + 1}</span>
-          <span>${escapeHtml(occupant)}</span></li>` : '<li aria-hidden="true"></li>';
+        return occupant ? printedPlace(index + 1, occupant) : '<li aria-hidden="true"></li>';
       }).join('');
       function head(index, placement) {
         const name = members.get(plan.heads[id][index])?.name;
@@ -951,19 +986,13 @@ async function printSeatingPlan(db) {
       }
       const left = sheet === 0 ? head(0, 'start') : '';
       const right = sheet === totalSheets - 1 ? head(1, 'end') : '';
-      sheets.push(`<article class="print-sheet">
-        <header class="sheet-heading"><div><p>Barbara · 40 anni</p><h2>${escapeHtml(name)}</h2></div>
-          <p>${occupied} ${occupied === 1 ? 'persona assegnata' : 'persone assegnate'}
-            ${totalSheets > 1 ? ' · Parte ' + (sheet + 1) + ' di ' + totalSheets : ''}</p>
-        </header>
-        <div class="print-diagram" style="--seat-columns:${Math.max(1, portion.length)};--head-start:${left ? '27mm' : '0mm'};--head-end:${right ? '27mm' : '0mm'}">
+      sheets.push(sheetFor(name, occupied, `<div class="print-diagram" style="--seat-columns:${Math.max(1, portion.length)};--head-start:${left ? '27mm' : '0mm'};--head-end:${right ? '27mm' : '0mm'}">
           <ol class="print-side print-side-top" aria-label="Posti sul primo lato">${side(0)}</ol>
           ${left}
           <div class="print-table">${escapeHtml(name)}</div>
           ${right}
           <ol class="print-side print-side-bottom" aria-label="Posti sul secondo lato">${side(1)}</ol>
-        </div>
-      </article>`);
+        </div>`, totalSheets > 1 ? ' · Parte ' + (sheet + 1) + ' di ' + totalSheets : ''));
     }
   }
   const { unassigned } = tableAssignments(seating);
@@ -995,10 +1024,16 @@ async function printSeatingPlan(db) {
   .print-head span { font-size: 7.5pt; color: #5e2430; }
   .print-head-start { grid-column: 1; }
   .print-head-end { grid-column: 3; }
-  .print-side li { display: grid; align-content: start; justify-items: center; gap: 1mm; padding: 1mm .35mm; text-align: center; overflow-wrap: anywhere; font-size: 9pt; }
+  .print-side li, .print-short li { display: grid; align-content: start; justify-items: center; gap: 1mm; padding: 1mm .35mm; text-align: center; overflow-wrap: anywhere; font-size: 9pt; }
   .print-side-top li { align-content: end; }
   .seat-number { display: grid; place-items: center; border: 1px solid #86645a; border-radius: 50%; min-width: 6mm; min-height: 6mm; font-size: 8pt; font-weight: 700; }
   .print-table { grid-column: 2; grid-row: 2; display: grid; place-items: center; padding: 4mm; min-height: 19mm; border: 1px solid #704137; border-radius: 3mm; color: #5e2430; font-weight: 700; text-align: center; overflow-wrap: anywhere; }
+  .print-imperial { column-gap: 3mm; width: min(100%, 210mm); }
+  .print-imperial .print-table { min-height: 38mm; }
+  .print-short { grid-row: 2; display: grid; grid-template-rows: repeat(2, 1fr); gap: 2mm; list-style: none; margin: 0; padding: 0; }
+  .print-short li { align-content: center; }
+  .print-short-start { grid-column: 1; }
+  .print-short-end { grid-column: 3; }
   .print-empty { padding: 1rem; }
   @media print {
     body { background: white; }

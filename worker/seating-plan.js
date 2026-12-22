@@ -4,6 +4,43 @@ export function tableOccupants(plan, table) {
   return [...plan.seats[table], ...plan.heads[table]].filter(Boolean);
 }
 
+export function imperialSeatLayout(plan, table) {
+  const top = [];
+  const bottom = [];
+  const start = [];
+  const end = [];
+  (plan.seats?.[table] ?? []).forEach((member, position) => {
+    if (member) (position % 2 === 0 ? top : bottom).push({ position, member });
+  });
+  const heads = plan.heads?.[table] ?? [];
+  if (heads[0]) start.push({ position: headSeatKeys[0], member: heads[0] });
+  if (heads[1]) end.push({ position: headSeatKeys[1], member: heads[1] });
+  if (top.length + bottom.length + start.length + end.length !== 10) return null;
+
+  // Fill the ends with the nearest lateral occupants, protecting three positions per long side.
+  function takeEdge(atEnd) {
+    const candidates = [top, bottom].filter(side => side.length > 3);
+    const edge = side => (atEnd ? side.at(-1) : side[0]).position;
+    candidates.sort((a, b) => atEnd ? edge(b) - edge(a) : edge(a) - edge(b));
+    const side = candidates[0];
+    return atEnd ? side.pop() : side.shift();
+  }
+  while (start.length < 2 || end.length < 2) {
+    if (start.length < 2) start.push(takeEdge(false));
+    if (end.length < 2) end.push(takeEdge(true));
+  }
+
+  // If the original sides were uneven, move only the surplus needed to fill the shorter side.
+  const [shorter, longer] = top.length < 3 ? [top, bottom] : [bottom, top];
+  while (shorter.length < 3) shorter.push(longer.splice(Math.floor(longer.length / 2), 1)[0]);
+  for (const side of [top, bottom]) side.sort((a, b) => a.position - b.position);
+
+  // Seat people from the upper/lower long side towards that same edge of the short side.
+  const endOrder = ({ position }) => typeof position === 'string' ? 1 : (position % 2) * 2;
+  for (const side of [start, end]) side.sort((a, b) => endOrder(a) - endOrder(b));
+  return { top, bottom, start, end };
+}
+
 async function activeTables(db) {
   const { results } = await db.prepare('SELECT id, name FROM banquet_tables WHERE active = 1 ORDER BY rowid').all();
   return results;
