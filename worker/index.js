@@ -726,34 +726,112 @@ async function tableauPage(db) {
   const count = tables.reduce((total, table) => total + table.people.length, unassigned.length);
   const list = names => '<ul>' + names.map(name => '<li>' + escapeHtml(name) + '</li>').join('') + '</ul>';
   const columns = tables.map(table => `<article class="tableau-table">
-    <h2>${escapeHtml(table.name)}</h2>
+    <h2><span>Tavolo</span> ${escapeHtml(table.name.replace(/^tavolo\s+(?=\S)/i, ''))}</h2>
     ${table.people.length ? list(table.people) : '<p>Nessun posto assegnato</p>'}
   </article>`).join('');
   const page = `<!doctype html>
 <html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Barbara 40 · Tableau dei tavoli</title><script defer src="${adminAssets}/segnaposto.js"></script>
 <style>
-  :root { color-scheme: light; color: #321621; background: #f0ede8; font: 16px/1.35 Arial, sans-serif; }
+  :root {
+    --wine: #50101e;
+    --deep-wine: #300711;
+    --gold: #a77436;
+    --champagne: #fbe8c7;
+    --ivory: #fbf4e8;
+    --line: #dccaae;
+    color-scheme: light;
+    color: #321621;
+    background: #f0ede8;
+    font: 16px/1.45 Arial, sans-serif;
+  }
   * { box-sizing: border-box; }
   body { margin: 0; }
   .tableau-controls { margin: auto; max-width: 90rem; padding: 1rem; }
-  .tableau-controls a { color: #50101e; margin-right: .8rem; }
-  .tableau-controls button { border: 1px solid #50101e; border-radius: .45rem; color: white; background: #50101e; font: inherit; padding: .65rem .85rem; cursor: pointer; }
+  .tableau-controls a { color: var(--wine); margin-right: .8rem; }
+  .tableau-controls button { border: 1px solid var(--wine); border-radius: .45rem; color: white; background: var(--wine); font: inherit; padding: .65rem .85rem; cursor: pointer; }
   .tableau-controls p { margin: .55rem 0 0; }
-  .tableau-sheet { max-width: 90rem; margin: 0 auto 1rem; padding: 1.3rem; background: #fbf4e8; border: 1px solid #a77436; }
-  .tableau-heading { margin: 0 0 1rem; padding: .25rem 0 .85rem; color: #50101e; text-align: center; border-bottom: 1px solid #a77436; }
-  .tableau-heading p { margin: 0 0 .3rem; letter-spacing: .13em; text-transform: uppercase; }
-  .tableau-heading h1 { margin: 0; font: 2rem/1.15 Georgia, serif; }
-  .tableau-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .75rem; align-items: start; }
-  .tableau-table { min-width: 0; border: 1px solid #a77436; background: #fffaf1; }
-  .tableau-table h2 { margin: 0; padding: .55rem .4rem; text-align: center; font: 1.3rem/1.2 Georgia, serif; color: #fbf4e8; background: #50101e; overflow-wrap: anywhere; }
-  .tableau-table ul { margin: 0; padding: .3rem .7rem; list-style: none; }
-  .tableau-table li { padding: .27rem 0; border-bottom: 1px solid #dccaae; text-align: center; overflow-wrap: anywhere; }
-  .tableau-table li:last-child { border-bottom: 0; }
-  .tableau-table p { text-align: center; }
-  .tableau-pending { margin-top: 1rem; }
-  @media (max-width: 900px) { .tableau-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-  @media (max-width: 530px) { .tableau-grid { grid-template-columns: minmax(0, 1fr); } }
+  .tableau-controls p[role="status"]:empty { display: none; }
+  .tableau-sheet {
+    width: calc(100% - 2rem);
+    max-width: 88rem;
+    margin: 0 auto 1rem;
+    padding: .4rem;
+    background: var(--ivory);
+    border: 1px solid var(--gold);
+  }
+  .tableau-heading {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    display: grid;
+    grid-template-columns: minmax(0, 2.25fr) minmax(0, 1fr);
+    align-items: center;
+    min-height: 12rem;
+    padding: 2rem 5% 2rem 18%;
+    color: var(--champagne);
+    background: radial-gradient(ellipse at 38% 30%, var(--wine), var(--deep-wine));
+    border: 1px solid var(--gold);
+  }
+  .tableau-heading img {
+    position: absolute;
+    z-index: -1;
+    top: 50%;
+    left: clamp(-6rem, -6vw, -2rem);
+    width: clamp(9rem, 24vw, 21rem);
+    height: auto;
+    transform: translateY(-42%);
+  }
+  .tableau-heading h1 { margin: 0; padding: 0 clamp(.5rem, 2vw, 2rem); text-align: center; font: normal clamp(2.1rem, 5vw, 4.65rem)/1 Georgia, serif; text-wrap: balance; }
+  .tableau-mark {
+    display: grid;
+    align-content: center;
+    min-height: 6rem;
+    margin: 0;
+    border-left: 1px solid var(--gold);
+    text-align: center;
+  }
+  .tableau-mark span { font-size: .75rem; font-weight: bold; letter-spacing: .22em; text-transform: uppercase; }
+  .tableau-mark strong { font: normal clamp(2.8rem, 5.5vw, 5.6rem)/.95 Georgia, serif; }
+  .tableau-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    padding: clamp(1rem, 3vw, 2.7rem) clamp(0rem, 1vw, 1rem);
+  }
+  .tableau-table { min-width: 0; padding: 0 clamp(1rem, 2.3vw, 2.4rem); }
+  .tableau-table + .tableau-table { border-left: 1px solid var(--line); }
+  .tableau-table h2 {
+    margin: 0 0 1.1rem;
+    color: var(--wine);
+    font: normal clamp(1.45rem, 2.5vw, 2.25rem)/1.08 Georgia, serif;
+    overflow-wrap: anywhere;
+  }
+  .tableau-table h2 span {
+    display: block;
+    margin-bottom: .45rem;
+    font: bold .66rem/1 Arial, sans-serif;
+    letter-spacing: .19em;
+    text-transform: uppercase;
+  }
+  .tableau-sheet ul { margin: 0; padding: 0; list-style: none; }
+  .tableau-sheet li { margin-bottom: .38rem; overflow-wrap: anywhere; }
+  .tableau-table p { margin: 0; font-style: italic; }
+  .tableau-pending { margin: 0 clamp(1rem, 3vw, 3rem); padding: 1rem 0 1.5rem; border-top: 1px solid var(--gold); }
+  .tableau-pending h2 { margin: 0 0 .5rem; color: var(--wine); font: normal 1.35rem/1.15 Georgia, serif; }
+  @media (max-width: 900px) {
+    .tableau-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 1.6rem; }
+    .tableau-table:nth-child(odd) { border-left: 0; }
+  }
+  @media (max-width: 470px) {
+    .tableau-heading { min-height: 9rem; padding-left: 13%; }
+    .tableau-heading img { left: -6rem; opacity: .8; }
+    .tableau-heading h1 { font-size: clamp(1.65rem, 7vw, 2.1rem); }
+    .tableau-mark { min-height: 4.5rem; }
+    .tableau-mark span { font-size: .58rem; letter-spacing: .13em; }
+    .tableau-grid { grid-template-columns: minmax(0, 1fr); row-gap: 0; padding: 0 1rem; }
+    .tableau-table { padding: 1.2rem 0; }
+    .tableau-table + .tableau-table { border-left: 0; border-top: 1px solid var(--line); }
+  }
 </style></head>
 <body>
   <div class="tableau-controls">
@@ -765,9 +843,13 @@ async function tableauPage(db) {
     <p data-tableau-status role="status"></p>
   </div>
   <main class="tableau-sheet" aria-label="Tableau dei tavoli">
-    <header class="tableau-heading"><p>Barbara · 40 anni</p><h1>Trova il tuo tavolo</h1></header>
+    <header class="tableau-heading">
+      <img alt="" width="480" height="480" data-tableau-sphere hidden>
+      <h1>Trova il tuo tavolo</h1>
+      <p class="tableau-mark"><span>Barbara</span><strong>40</strong></p>
+    </header>
     <div class="tableau-grid">${columns}</div>
-    ${unassigned.length ? `<section class="tableau-table tableau-pending"><h2>Da assegnare</h2>${list(unassigned)}</section>` : ''}
+    ${unassigned.length ? `<section class="tableau-pending"><h2>Da assegnare</h2>${list(unassigned)}</section>` : ''}
   </main>
 </body></html>`;
   return new Response(page, { headers: { ...privateHeaders, 'Content-Type': 'text/html; charset=utf-8' } });
