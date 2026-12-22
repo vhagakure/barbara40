@@ -637,7 +637,7 @@ async function organizerPage(env, view, saved = '') {
 
 async function confirmedTableGuests(db) {
   const { results } = await db.prepare(`
-    SELECT rowid AS id, guest_name AS name, companions, companion_names AS companionNames, children,
+    SELECT rowid AS id, guest_id AS guestId, guest_name AS name, companions, companion_names AS companionNames, children,
       seating_table_id AS tableCode, seating_revision AS seatingRevision
     FROM rsvps WHERE attendance = 'yes' ORDER BY guest_name COLLATE NOCASE, rowid
   `).all();
@@ -707,10 +707,30 @@ function seatingChart({ plan, revision, tables, members }) {
   </section>`;
 }
 
+function tableauName(value) {
+  return value.normalize('NFC').trim().replace(/\s+/gu, ' ').toLocaleLowerCase('it-IT')
+    .replace(/(^|[\s'’\p{Pd}])(\p{L})/gu, (_, separator, letter) => separator + letter.toLocaleUpperCase('it-IT'));
+}
+
 async function tableauRoster(db) {
-  const { tables, plan, members } = await loadSeating(db, confirmedTableGuests);
+  const [{ tables, plan, members }, { results: aliases }] = await Promise.all([
+    loadSeating(db, confirmedTableGuests),
+    db.prepare('SELECT guest_id AS guestId, child_index AS childIndex, name FROM tableau_child_names').all()
+  ]);
+  const childKey = (guestId, index) => guestId + ':' + index;
+  const namesByChild = new Map(aliases.map(row => [childKey(row.guestId, row.childIndex), row.name]));
+  const children = [];
+  const names = new Map();
+  for (const [member, person] of members) {
+    const child = /:child:(\d+)$/.exec(member);
+    const guest = person.guest;
+    const index = child ? Number(child[1]) : 0;
+    const alias = child ? namesByChild.get(childKey(guest.guestId, index)) || '' : '';
+    names.set(member, tableauName(alias || person.name));
+    if (child) children.push({ guestId: guest.guestId, guestName: tableauName(guest.name), index, alias });
+  }
   const collator = new Intl.Collator('it', { sensitivity: 'base', numeric: true });
-  const orderedNames = keys => keys.map(key => members.get(key).name).sort(collator.compare);
+  const orderedNames = keys => keys.map(key => names.get(key)).sort(collator.compare);
   const assigned = new Set();
   const lists = tables.map(({ id, name }) => {
     const occupants = tableOccupants(plan, id);
@@ -718,17 +738,47 @@ async function tableauRoster(db) {
     return { name, people: orderedNames(occupants) };
   });
   const unassigned = orderedNames([...members.keys()].filter(key => !assigned.has(key)));
-  return { tables: lists, unassigned };
+  children.sort((a, b) => collator.compare(a.guestName, b.guestName) || a.index - b.index);
+  return { tables: lists, unassigned, children };
 }
 
-async function tableauPage(db) {
-  const { tables, unassigned } = await tableauRoster(db);
+async function updateTableauChildName(request, db) {
+  const form = await request.formData().catch(() => null);
+  const guestId = form?.get('guest');
+  const index = Number(form?.get('child'));
+  const enteredName = textInput(form?.get('name'), 120);
+  if (typeof guestId !== 'string' || !guestId || !Number.isSafeInteger(index) || index < 1 ||
+      enteredName === null || (enteredName && (!/\p{L}/u.test(enteredName) || /[\p{Cc}\p{Cf}]/u.test(enteredName)))) {
+    return tableauPage(db, { status: 400, message: 'Controlla il nome e riprova.' });
+  }
+  const saved = await db.prepare(`
+    INSERT INTO tableau_child_names (guest_id, child_index, name)
+    SELECT guest_id, ?, ? FROM rsvps WHERE guest_id = ? AND attendance = 'yes' AND children >= ?
+    ON CONFLICT (guest_id, child_index) DO UPDATE SET name = excluded.name
+    RETURNING child_index
+  `).bind(index, tableauName(enteredName), guestId, index).first();
+  if (!saved) return tableauPage(db, { status: 409, message: 'La lista dei bambini è cambiata. Controlla l’elenco aggiornato.' });
+  return new Response(null, {
+    status: 303, headers: { ...privateHeaders, Location: '/organizzazione/tavoli/tableau?nome-bambino=salvato#nomi-bambini' }
+  });
+}
+
+async function tableauPage(db, { status = 200, message = '', saved = false } = {}) {
+  const { tables, unassigned, children } = await tableauRoster(db);
   const count = tables.reduce((total, table) => total + table.people.length, unassigned.length);
   const list = names => '<ul>' + names.map(name => '<li>' + escapeHtml(name) + '</li>').join('') + '</ul>';
   const columns = tables.map(table => `<article class="tableau-table">
     <h2><span>Tavolo</span> ${escapeHtml(table.name.replace(/^tavolo\s+(?=\S)/i, ''))}</h2>
     ${table.people.length ? list(table.people) : '<p>Nessun posto assegnato</p>'}
   </article>`).join('');
+  const childForms = children.map(child => `<form method="post" action="/organizzazione/tavoli/tableau/nomi-bambini">
+    <input type="hidden" name="guest" value="${escapeHtml(child.guestId)}">
+    <input type="hidden" name="child" value="${child.index}">
+    <label>Bambino ${child.index} · ${escapeHtml(child.guestName)}
+      <input type="text" name="name" maxlength="120" value="${escapeHtml(child.alias)}" placeholder="Nome da stampare">
+    </label>
+    <button type="submit">Salva</button>
+  </form>`).join('');
   const page = `<!doctype html>
 <html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Barbara 40 · Tableau dei tavoli</title><script defer src="${adminAssets}/segnaposto.js"></script>
@@ -752,13 +802,20 @@ async function tableauPage(db) {
   .tableau-controls button { border: 1px solid var(--wine); border-radius: .45rem; color: white; background: var(--wine); font: inherit; padding: .65rem .85rem; cursor: pointer; }
   .tableau-controls p { margin: .55rem 0 0; }
   .tableau-controls p[role="status"]:empty { display: none; }
+  .tableau-children { margin-top: .8rem; }
+  .tableau-children summary { width: fit-content; color: var(--wine); cursor: pointer; }
+  .tableau-children form { display: flex; flex-wrap: wrap; align-items: end; gap: .4rem; margin-top: .6rem; }
+  .tableau-children label { display: grid; gap: .2rem; }
+  .tableau-children input:not([type="hidden"]) { max-width: 100%; padding: .5rem; border: 1px solid var(--gold); border-radius: .35rem; font: inherit; }
+  .tableau-children button { padding: .5rem .75rem; }
   .tableau-sheet {
     width: calc(100% - 2rem);
     max-width: 88rem;
     margin: 0 auto 1rem;
-    padding: .4rem;
+    padding: .6rem;
     background: var(--ivory);
     border: 1px solid var(--gold);
+    box-shadow: inset 0 0 0 3px var(--ivory), inset 0 0 0 4px var(--line), 0 8px 26px #30071116;
   }
   .tableau-heading {
     position: relative;
@@ -802,7 +859,12 @@ async function tableauPage(db) {
   .tableau-table + .tableau-table { border-left: 1px solid var(--line); }
   .tableau-table h2 {
     margin: 0 0 1.1rem;
+    padding: .6rem .45rem .7rem;
     color: var(--wine);
+    text-align: center;
+    background: #f4e5cb;
+    border: 1px solid var(--gold);
+    box-shadow: 2px 3px 0 #e5d5bd;
     font: normal clamp(1.45rem, 2.5vw, 2.25rem)/1.08 Georgia, serif;
     overflow-wrap: anywhere;
   }
@@ -814,7 +876,7 @@ async function tableauPage(db) {
     text-transform: uppercase;
   }
   .tableau-sheet ul { margin: 0; padding: 0; list-style: none; }
-  .tableau-sheet li { margin-bottom: .38rem; overflow-wrap: anywhere; }
+  .tableau-sheet li { margin-bottom: .4rem; font-size: clamp(1.05rem, 1.4vw, 1.25rem); font-weight: 600; color: #28151a; overflow-wrap: anywhere; }
   .tableau-table p { margin: 0; font-style: italic; }
   .tableau-pending { margin: 0 clamp(1rem, 3vw, 3rem); padding: 1rem 0 1.5rem; border-top: 1px solid var(--gold); }
   .tableau-pending h2 { margin: 0 0 .5rem; color: var(--wine); font: normal 1.35rem/1.15 Georgia, serif; }
@@ -841,6 +903,13 @@ async function tableauPage(db) {
     ${tables.length !== 4 ? '<p>Per il tableau in quattro colonne sono necessari quattro tavoli attivi.</p>' : ''}
     ${unassigned.length ? '<p>Assegna un tavolo alle persone in fondo prima di inviare il PDF in tipografia.</p>' : ''}
     <p data-tableau-status role="status"></p>
+    ${message ? `<p role="alert">${escapeHtml(message)}</p>` : ''}
+    ${saved ? '<p role="status">Nome aggiornato sul tableau.</p>' : ''}
+    ${childForms ? `<details class="tableau-children" id="nomi-bambini"${saved || message ? ' open' : ''}>
+      <summary>Nome dei bambini sul tableau</summary>
+      <p>Lascia il campo vuoto per usare la dicitura originale.</p>
+      ${childForms}
+    </details>` : ''}
   </div>
   <main class="tableau-sheet" aria-label="Tableau dei tavoli">
     <header class="tableau-heading">
@@ -852,7 +921,7 @@ async function tableauPage(db) {
     ${unassigned.length ? `<section class="tableau-pending"><h2>Da assegnare</h2>${list(unassigned)}</section>` : ''}
   </main>
 </body></html>`;
-  return new Response(page, { headers: { ...privateHeaders, 'Content-Type': 'text/html; charset=utf-8' } });
+  return new Response(page, { status, headers: { ...privateHeaders, 'Content-Type': 'text/html; charset=utf-8' } });
 }
 
 async function printSeatingPlan(db) {
@@ -1511,8 +1580,16 @@ async function route(request, env) {
     return organizerPage(env, url.searchParams.get('export') || url.searchParams.get('stato'),
       ['1', 'nuova'].includes(saved) ? saved : '');
   }
-  if (path === '/organizzazione/tavoli/tableau-dati' && method === 'GET') return json(await tableauRoster(env.DB));
-  if (path === '/organizzazione/tavoli/tableau' && method === 'GET') return tableauPage(env.DB);
+  if (path === '/organizzazione/tavoli/tableau-dati' && method === 'GET') {
+    const { tables, unassigned } = await tableauRoster(env.DB);
+    return json({ tables, unassigned });
+  }
+  if (path === '/organizzazione/tavoli/tableau' && method === 'GET') {
+    return tableauPage(env.DB, { saved: url.searchParams.get('nome-bambino') === 'salvato' });
+  }
+  if (path === '/organizzazione/tavoli/tableau/nomi-bambini' && method === 'POST') {
+    return updateTableauChildName(request, env.DB);
+  }
   if (path === '/organizzazione/tavoli/stampa' && method === 'GET') return printSeatingPlan(env.DB);
   if (path === '/organizzazione/tavoli/posti' && method === 'POST') return moveSeat(request, env.DB);
   if (method === 'POST' && ['/organizzazione/tavoli/crea', '/organizzazione/tavoli/rimuovi'].includes(path)) {
