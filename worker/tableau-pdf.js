@@ -14,10 +14,10 @@ const pillarCount = 4;
 const innerWidth = width - 2 * margin;
 const cardWidth = (innerWidth - (pillarCount - 1) * gap) / pillarCount;
 const nameWidth = cardWidth - 2 * mm;
-const bannerHeight = 48 * mm;
+const bannerHeight = 43 * mm;
 const bannerBottom = height - frame - bannerHeight;
-const tableTop = bannerBottom - 12 * mm;
-const bottom = 17 * mm;
+const tableTop = bannerBottom - 7 * mm;
+const bottom = 14 * mm;
 const champagne = rgb(251 / 255, 232 / 255, 199 / 255);
 const ivory = rgb(251 / 255, 244 / 255, 232 / 255);
 const wine = rgb(80 / 255, 16 / 255, 30 / 255);
@@ -25,6 +25,8 @@ const deepWine = rgb(58 / 255, 10 / 255, 23 / 255);
 const gold = rgb(150 / 255, 100 / 255, 43 / 255);
 const foil = rgb(206 / 255, 162 / 255, 92 / 255);
 const lightGold = rgb(217 / 255, 191 / 255, 149 / 255);
+const paleGold = rgb(244 / 255, 229 / 255, 203 / 255);
+const paperShadow = rgb(229 / 255, 213 / 255, 189 / 255);
 const ink = rgb(50 / 255, 22 / 255, 33 / 255);
 const muted = rgb(103 / 255, 80 / 255, 74 / 255);
 
@@ -92,12 +94,27 @@ function sparkle(page, x, y, radius, color) {
   );
 }
 
+function drawFrame(page) {
+  for (const [inset, weight] of [[5 * mm, .45], [frame, .95]]) {
+    page.drawRectangle({
+      x: inset, y: inset, width: width - 2 * inset, height: height - 2 * inset,
+      borderWidth: weight, borderColor: gold,
+    });
+  }
+  for (const x of [7 * mm, width - 7 * mm]) {
+    for (const y of [7 * mm, height - 7 * mm]) sparkle(page, x, y, 1.65 * mm, gold);
+  }
+  rule(page, width / 2 - 9 * mm, width / 2 + 9 * mm, 7 * mm, gold, .55);
+  sparkle(page, width / 2, 7 * mm, 1.65 * mm, gold);
+}
+
 function titleLayout(value, font) {
+  const titleWidth = cardWidth - 8 * mm;
   for (let size = 28; size >= 21; size--) {
-    if (font.widthOfTextAtSize(value, size) <= nameWidth) return { lines: [value], size, leading: size * 1.13 };
+    if (font.widthOfTextAtSize(value, size) <= titleWidth) return { lines: [value], size, leading: size * 1.13 };
   }
   for (let size = 23; size >= 17; size--) {
-    const lines = wrap(value, font, size, nameWidth);
+    const lines = wrap(value, font, size, titleWidth);
     if (lines.length <= 2) return { lines, size, leading: size * 1.13 };
   }
   throw new Error('Un nome di tavolo è troppo lungo per il tableau.');
@@ -105,8 +122,8 @@ function titleLayout(value, font) {
 
 function rowLayout(value, font, size, maxWidth) {
   const lines = wrap(value, font, size, maxWidth);
-  const leading = size * 1.24;
-  return { lines, leading, height: lines.length * leading + 1.5 };
+  const leading = size * 1.17;
+  return { lines, leading, height: lines.length * leading + 1.45 };
 }
 
 function prepareUnassigned(names, font) {
@@ -123,10 +140,10 @@ function prepareUnassigned(names, font) {
 
 function fitTables(tables, font, panel) {
   const headingHeight = Math.max(...tables.map(({ title }) => title.lines.length * title.leading));
-  const titleTop = tableTop - 5 * mm;
-  const namesTop = titleTop - headingHeight - 5 * mm;
+  const titleTop = tableTop - 4.5 * mm;
+  const namesTop = titleTop - headingHeight - 4 * mm;
   const namesBottom = bottom + (panel ? panel.height + 5 * mm : 0);
-  for (let size = 17.5; size >= 9.5; size -= .5) {
+  for (let size = 20; size >= 9.5; size -= .5) {
     const columns = tables.map(({ title, people }) => ({
       title, rows: people.map(person => rowLayout(person, font, size, nameWidth)),
     }));
@@ -149,46 +166,58 @@ function drawBanner(page, fonts, sphere) {
   });
   const titleCenter = 181 * mm;
   const signature = 346 * mm;
-  centered(page, 'Trova il tuo tavolo', titleCenter, bannerBottom + 21 * mm, fonts.name, 58, champagne);
-  const ornamentY = bannerBottom + 12.5 * mm;
+  centered(page, 'Trova il tuo tavolo', titleCenter, bannerBottom + 19 * mm, fonts.name, 56, champagne);
+  const ornamentY = bannerBottom + 11 * mm;
   rule(page, titleCenter - 25 * mm, titleCenter - 4 * mm, ornamentY, foil);
   rule(page, titleCenter + 4 * mm, titleCenter + 25 * mm, ornamentY, foil);
   sparkle(page, titleCenter, ornamentY, 2.1 * mm, foil);
-  sparkle(page, 73 * mm, bannerBottom + 36 * mm, 3 * mm, foil);
-  sparkle(page, 82 * mm, bannerBottom + 41 * mm, 1.4 * mm, foil);
+  sparkle(page, 73 * mm, bannerBottom + 32 * mm, 3 * mm, foil);
+  sparkle(page, 82 * mm, bannerBottom + 37 * mm, 1.4 * mm, foil);
   page.drawLine({
-    start: { x: 291 * mm, y: bannerBottom + 10 * mm },
-    end: { x: 291 * mm, y: bannerBottom + 38 * mm },
+    start: { x: 291 * mm, y: bannerBottom + 8 * mm },
+    end: { x: 291 * mm, y: bannerBottom + 35 * mm },
     color: foil, thickness: .55,
   });
-  centeredTracked(page, 'BARBARA', signature, bannerBottom + 34 * mm, fonts.labels, 11, 3, champagne);
-  centered(page, '40', signature, bannerBottom + 10 * mm, fonts.name, 76, champagne);
-  sparkle(page, 318 * mm, bannerBottom + 20 * mm, 2.35 * mm, foil);
-  sparkle(page, 374 * mm, bannerBottom + 20 * mm, 2.35 * mm, foil);
+  centeredTracked(page, 'BARBARA', signature, bannerBottom + 30.5 * mm, fonts.labels, 11, 3, champagne);
+  centered(page, '40', signature, bannerBottom + 8.5 * mm, fonts.name, 70, champagne);
+  sparkle(page, 318 * mm, bannerBottom + 18.5 * mm, 2.35 * mm, foil);
+  sparkle(page, 374 * mm, bannerBottom + 18.5 * mm, 2.35 * mm, foil);
 }
 
 function drawColumns(page, { columns, size, titleTop, namesTop, namesBottom }, fonts) {
   for (const [index, { title, rows }] of columns.entries()) {
     const x = margin + index * (cardWidth + gap);
+    const center = x + cardWidth / 2;
+    const plaqueTop = tableTop + 4.5 * mm;
+    const plaqueBottom = namesTop + 2.6 * mm;
+    const plaqueHeight = plaqueTop - plaqueBottom;
     if (index) {
       const divider = x - gap / 2;
       page.drawLine({
-        start: { x: divider, y: namesBottom }, end: { x: divider, y: tableTop + 1.5 * mm },
+        start: { x: divider, y: namesBottom + 3 * mm }, end: { x: divider, y: namesTop - 2 * mm },
         color: lightGold, thickness: .55,
       });
+      sparkle(page, divider, namesBottom + 1.8 * mm, 1.15 * mm, gold);
     }
-    tracked(page, 'TAVOLO', x, tableTop, fonts.labels, 9.5, 2.7, gold);
-    title.lines.forEach((line, row) => {
-      page.drawText(line, { x, y: titleTop - title.size * .87 - row * title.leading, font: fonts.name, size: title.size, color: wine });
+    page.drawRectangle({
+      x: x + .65 * mm, y: plaqueBottom - .7 * mm, width: cardWidth, height: plaqueHeight, color: paperShadow,
     });
-    rule(page, x, x + 16 * mm, namesTop + 3 * mm, gold, .7);
+    page.drawRectangle({
+      x, y: plaqueBottom, width: cardWidth, height: plaqueHeight, color: paleGold, borderColor: gold, borderWidth: .45,
+    });
+    centeredTracked(page, 'TAVOLO', center, tableTop, fonts.labels, 9.5, 2.7, gold);
+    sparkle(page, x + 5.5 * mm, tableTop, 1.6 * mm, gold);
+    sparkle(page, x + cardWidth - 5.5 * mm, tableTop, 1.6 * mm, gold);
+    title.lines.forEach((line, row) => {
+      centered(page, line, center, titleTop - title.size * .87 - row * title.leading, fonts.name, title.size, wine);
+    });
     let y = namesTop;
     if (!rows.length) {
       page.drawText('Nessun posto assegnato', { x, y: y - 11, font: fonts.details, size: 11, color: muted });
     }
     for (const row of rows) {
       row.lines.forEach((line, lineIndex) => {
-        page.drawText(line, { x, y: y - size - lineIndex * row.leading, font: fonts.details, size, color: ink });
+        page.drawText(line, { x, y: y - size - lineIndex * row.leading, font: fonts.guests, size, color: ink });
       });
       y -= row.height;
     }
@@ -227,24 +256,21 @@ export async function makeTableau({ tables, unassigned }, { sphere, name, detail
     doc.embedFont(name, { subset: true }), doc.embedFont(details, { subset: true }),
     doc.embedFont(labels, { subset: true }), doc.embedPng(sphere),
   ]);
-  const fonts = { name: nameFont, details: detailsFont, labels: labelsFont };
-  const names = new Set(detailsFont.getCharacterSet());
+  const fonts = { name: nameFont, details: detailsFont, labels: labelsFont, guests: labelsFont };
+  const names = new Set(fonts.guests.getCharacterSet());
   const titles = new Set(nameFont.getCharacterSet());
   const groups = tables.map(({ name, people }) => ({
     title: titleLayout(normalize(name, titles, 'Il nome di un tavolo').replace(/^tavolo\s+/iu, ''), nameFont),
     people: people.map(value => normalize(value, names, 'Un nominativo')),
   }));
   const panel = prepareUnassigned(unassigned.map(value => normalize(value, names, 'Un nominativo')), detailsFont);
-  const layout = fitTables(groups, detailsFont, panel);
+  const layout = fitTables(groups, fonts.guests, panel);
   const page = doc.addPage([width, height]);
   page.setTrimBox(0, 0, width, height);
   page.setBleedBox(0, 0, width, height);
   page.drawRectangle({ x: 0, y: 0, width, height, color: ivory });
   drawBanner(page, fonts, image);
-  page.drawRectangle({
-    x: frame, y: frame, width: width - 2 * frame, height: height - 2 * frame,
-    borderWidth: .7, borderColor: gold,
-  });
+  drawFrame(page);
   drawColumns(page, layout, fonts);
   if (panel) drawPanel(page, panel, fonts);
   return { bytes: await doc.save() };
