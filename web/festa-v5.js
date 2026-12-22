@@ -83,6 +83,7 @@ const afterView = document.querySelector('#event-after-view');
 const memoriesNav = document.querySelector('#memories-nav');
 const invitationNav = document.querySelector('#invitation-nav');
 const invitationSections = document.querySelectorAll('[data-before-event-day]');
+const giftSection = document.querySelector('#regalo');
 const footerTop = document.querySelector('#footer-top');
 const memoriesReel = document.querySelector('#ricordi-video');
 const memoriesVideo = document.querySelector('#memories-video');
@@ -160,6 +161,7 @@ function updateCountdown() {
   const invitationVisible = !isEventDay && !finished;
   dayView.hidden = !isEventDay;
   afterView.hidden = !finished;
+  giftSection.hidden = finished;
   invitationHero.hidden = invitationNav.hidden = !invitationVisible;
   memoriesNav.hidden = !finished;
   for (const section of invitationSections) section.hidden = !invitationVisible;
