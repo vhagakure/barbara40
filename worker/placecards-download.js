@@ -51,6 +51,16 @@ attachDownload(document.querySelector('[data-placecards-download]'), document.qu
   };
 });
 
+const tableauDecoration = document.querySelector('[data-tableau-sphere]');
+if (tableauDecoration) {
+  const imageUrl = URL.createObjectURL(new Blob([sphere], { type: 'image/png' }));
+  tableauDecoration.addEventListener('load', () => {
+    tableauDecoration.hidden = false;
+    URL.revokeObjectURL(imageUrl);
+  }, { once: true });
+  tableauDecoration.src = imageUrl;
+}
+
 attachDownload(document.querySelector('[data-tableau-download]'), document.querySelector('[data-tableau-status]'), async () => {
   const roster = await readData('/organizzazione/tavoli/tableau-dati');
   const { bytes } = await makeTableau(roster, { sphere, name, details, labels });
