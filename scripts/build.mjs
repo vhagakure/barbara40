@@ -1,3 +1,4 @@
+import { build } from 'esbuild';
 import { mkdir, readdir, readFile, writeFile, copyFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 
@@ -105,6 +106,17 @@ async function collect(directory, route = '') {
 }
 
 await collect(join(root, 'web'));
+const printBundle = await build({
+  entryPoints: [join(root, 'worker/placecards-download.js')],
+  bundle: true,
+  minify: true,
+  platform: 'browser',
+  target: ['es2020'],
+  loader: { '.pdf': 'binary', '.ttf': 'binary' },
+  write: false
+});
+assets['/segnaposto.js'] = ['text/javascript; charset=utf-8', Buffer.from(printBundle.outputFiles[0].contents).toString('base64')];
+
 
 function addCalendar(path, uid, fields) {
   const calendar = [

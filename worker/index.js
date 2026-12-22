@@ -378,6 +378,75 @@ const mealColumns = [
   ['intolerances', 'Intolleranze'], ['restrictions', 'Altre esigenze'], ['unknown', 'Da chiarire'], ['notes', 'Note']
 ];
 
+function placecardRoster(attending) {
+  const cards = [];
+  const review = [];
+  for (const row of attending) {
+    const issues = new Set();
+    let dietary;
+    try {
+      dietary = parseDietary(JSON.parse(row.dietary), row.companions, row.children);
+    } catch {
+      dietary = null;
+    }
+    if (!dietary || dietary.allergens.length || dietary.notes) issues.add('Indicazioni alimentari da attribuire a una persona');
+    const entries = new Map((dietary?.people ?? []).map(entry => [entry.person, entry]));
+    function card(name, index, person) {
+      const printed = { id: row.id + ':' + index, name, allergies: [], intolerances: [], unclear: [] };
+      const entry = entries.get(person);
+      for (const item of entry?.allergens ?? []) {
+        const field = item.kind === 'allergy' ? 'allergies' : item.kind === 'intolerance' ? 'intolerances' : 'unclear';
+        printed[field].push(dietaryOptions.allergens[item.key]);
+      }
+      if (entry?.notes) issues.add('Nota alimentare da verificare');
+      cards.push(printed);
+    }
+    card(row.guest_name, 0, 'guest');
+    const recorded = (row.companion_names ?? '').trim();
+    const names = row.companions === 1 ? [recorded] : recorded.split(/[,;\n]+/).map(name => name.trim()).filter(Boolean);
+    const named = names.length === row.companions && names.every(Boolean);
+    if (row.companions > 0 && !named) issues.add('Nome di accompagnatore da completare');
+    if (row.companions > 1 && (entries.get('companion')?.allergens.length || entries.get('companion')?.notes)) {
+      issues.add('Indicazioni da attribuire al singolo accompagnatore');
+    }
+    for (let index = 0; index < row.companions; index++) {
+      const name = named ? names[index] : 'Accompagnatore' + (row.companions > 1 ? ' ' + (index + 1) : '') + ' di ' + row.guest_name;
+      card(name, index + 1, row.companions === 1 ? 'companion' : '');
+    }
+    if (issues.size) review.push({ id: row.id, name: row.guest_name, messages: [...issues] });
+  }
+  return { cards, review };
+}
+
+function placecardPage(attending, { cards, review }) {
+  const count = cards.length;
+  const companions = count - attending.length;
+  const issues = review.map(item => `<li><div><strong>${escapeHtml(item.name)}</strong>
+    <p>${escapeHtml(item.messages.join(' · '))}</p></div>
+    <a class="text-link calendar-link" href="/organizzazione/risposte/${item.id}">Modifica risposta</a></li>`).join('');
+  const page = `<!doctype html>
+<html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Segnaposto in PDF · Organizzazione</title>
+<link rel="stylesheet" href="${adminAssets}/invito-v5.css">
+<link rel="stylesheet" href="${adminAssets}/organizzazione.css">
+<script defer src="${adminAssets}/segnaposto.js"></script></head>
+<body><header class="site-header org-header"><a class="brand" href="/organizzazione#partecipazione">Torna a Organizzazione</a></header>
+<main class="page-width organizer-page">
+  <header class="org-overview"><h1>Segnaposto in PDF</h1>
+    <p>${count} cavallotti · ${attending.length} ospiti confermati · ${companions} accompagnatori</p>
+  </header>
+  <section class="org-panel" aria-labelledby="titolo-tipografia">
+    <header class="org-panel-header"><div><h2 id="titolo-tipografia">File per la tipografia</h2>
+      <p>Un cavallotto per pagina. Formato al vivo 90 × 100 mm, piega a 50 mm e abbondanza di 3 mm sui lati.</p></div></header>
+    ${issues ? `<p class="org-edit-message">Verifica queste risposte prima di mandare il PDF in tipografia. Il file disponibile è una bozza.</p>
+      <ul class="org-guests">${issues}</ul>` : ''}
+    ${count ? `<button type="button" class="action" data-placecards-download>${issues ? 'Scarica il PDF da verificare' : 'Scarica il PDF esecutivo'}</button>
+      <p class="input-note" role="status" data-placecards-status></p>` : '<p class="org-empty">Nessun ospite confermato da stampare.</p>'}
+  </section>
+</main></body></html>`;
+  return new Response(page, { headers: { ...privateHeaders, 'Content-Type': 'text/html; charset=utf-8' } });
+}
+
 async function organizerPage(env, view, saved = '') {
   const { results: rsvps } = await env.DB.prepare(
     `SELECT rowid AS id, guest_name, guest_given_name, guest_family_name, attendance, companions, companion_names,
@@ -385,6 +454,10 @@ async function organizerPage(env, view, saved = '') {
       FROM rsvps ORDER BY guest_name COLLATE NOCASE`
   ).all();
   const attending = rsvps.filter(row => row.attendance === 'yes');
+  if (view === 'segnaposto' || view === 'segnaposto-dati') {
+    const roster = placecardRoster(attending);
+    return view === 'segnaposto' ? placecardPage(attending, roster) : json({ cards: roster.cards, review: roster.review.length > 0 });
+  }
   const childrenTotal = attending.reduce((count, row) => count + row.children, 0);
   const adultsTotal = attending.reduce((count, row) => count + 1 + row.companions, 0);
   if (view === 'ospiti') {
@@ -508,6 +581,7 @@ async function organizerPage(env, view, saved = '') {
     <div class="org-guest-actions">
       <a class="action calendar-link" href="/organizzazione/tavoli">Assegna tavoli</a>
       <a class="text-link calendar-link" href="/organizzazione?export=ospiti">Scarica lista ospiti (Excel)</a>
+      <a class="text-link calendar-link" href="/organizzazione?export=segnaposto">Segnaposto in PDF</a>
       <a class="text-link calendar-link" href="/organizzazione/risposte/nuova">Aggiungi ospite</a>
     </div>
   </header>
@@ -1241,7 +1315,7 @@ async function route(request, env) {
   if (organizerPath && !organizer) return reject('Area riservata all’organizzazione.', 403);
   if (method === 'GET' && standaloneHosting && path.startsWith(organizerAssetPrefix + '/')) {
     const assetPath = path.slice(organizerAssetPrefix.length);
-    if (/^\/(?:invito-v5\.css|organizzazione\.(?:css|js)|assets\/[^/]+\.otf)$/.test(assetPath)) return staticFile(assetPath);
+    if (/^\/(?:invito-v5\.css|organizzazione\.(?:css|js)|segnaposto\.js|assets\/[^/]+\.otf)$/.test(assetPath)) return staticFile(assetPath);
     return reject('File non trovato.', 404);
   }
 
