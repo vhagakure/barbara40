@@ -378,7 +378,13 @@ const mealColumns = [
   ['intolerances', 'Intolleranze'], ['restrictions', 'Altre esigenze'], ['unknown', 'Da chiarire'], ['notes', 'Note']
 ];
 
-function placecardRoster(attending) {
+function placecardRoster(attending, seating) {
+  const seatTables = new Map();
+  const tableOrder = new Map();
+  for (const [index, table] of seating.tables.entries()) {
+    tableOrder.set(table.name, index);
+    for (const person of tableOccupants(seating.plan, table.id)) seatTables.set(person, table.name);
+  }
   const cards = [];
   const review = [];
   for (const row of attending) {
@@ -392,7 +398,10 @@ function placecardRoster(attending) {
     if (!dietary || dietary.allergens.length || dietary.notes) issues.add('Indicazioni alimentari da attribuire a una persona');
     const entries = new Map((dietary?.people ?? []).map(entry => [entry.person, entry]));
     function card(name, index, person) {
-      const printed = { id: row.id + ':' + index, name, allergies: [], intolerances: [], unclear: [] };
+      const member = row.id + (index === 0 ? ':guest' : ':companion:' + index);
+      const tableName = seatTables.get(member) ?? '';
+      if (!tableName) issues.add('Tavolo da assegnare');
+      const printed = { id: row.id + ':' + index, name, tableName, allergies: [], intolerances: [], unclear: [] };
       const entry = entries.get(person);
       for (const item of entry?.allergens ?? []) {
         const field = item.kind === 'allergy' ? 'allergies' : item.kind === 'intolerance' ? 'intolerances' : 'unclear';
@@ -415,6 +424,8 @@ function placecardRoster(attending) {
     }
     if (issues.size) review.push({ id: row.id, name: row.guest_name, messages: [...issues] });
   }
+  cards.sort((left, right) => (tableOrder.get(left.tableName) ?? Infinity) - (tableOrder.get(right.tableName) ?? Infinity) ||
+    left.name.localeCompare(right.name, 'it', { sensitivity: 'base' }));
   return { cards, review };
 }
 
@@ -437,7 +448,7 @@ function placecardPage(attending, { cards, review }) {
   </header>
   <section class="org-panel" aria-labelledby="titolo-tipografia">
     <header class="org-panel-header"><div><h2 id="titolo-tipografia">File per la tipografia</h2>
-      <p>Un cavallotto per pagina. Formato al vivo 90 × 100 mm, piega a 50 mm e abbondanza di 3 mm sui lati.</p></div></header>
+      <p>Cavallotti raggruppati per tavolo, uno per pagina. Formato al vivo 90 × 100 mm, piega a 50 mm e abbondanza di 3 mm sui lati.</p></div></header>
     ${issues ? `<p class="org-edit-message">Verifica queste risposte prima di mandare il PDF in tipografia. Il file disponibile è una bozza.</p>
       <ul class="org-guests">${issues}</ul>` : ''}
     ${count ? `<button type="button" class="action" data-placecards-download>${issues ? 'Scarica il PDF da verificare' : 'Scarica il PDF esecutivo'}</button>
@@ -455,7 +466,8 @@ async function organizerPage(env, view, saved = '') {
   ).all();
   const attending = rsvps.filter(row => row.attendance === 'yes');
   if (view === 'segnaposto' || view === 'segnaposto-dati') {
-    const roster = placecardRoster(attending);
+    const seating = await loadSeating(env.DB, confirmedTableGuests);
+    const roster = placecardRoster(attending, seating);
     return view === 'segnaposto' ? placecardPage(attending, roster) : json({ cards: roster.cards, review: roster.review.length > 0 });
   }
   const childrenTotal = attending.reduce((count, row) => count + row.children, 0);
@@ -696,6 +708,128 @@ function seatingChart({ plan, revision, tables, members }) {
   </section>`;
 }
 
+async function tableauPage(db) {
+  const { tables, plan, members } = await loadSeating(db, confirmedTableGuests);
+  const collator = new Intl.Collator('it', { sensitivity: 'base', numeric: true });
+
+  // Budget enough space for wrapped names so a busy table can continue on another A3 sheet.
+  function tableParts(names) {
+    const parts = [[]];
+    let height = 0;
+    for (const name of names) {
+      let lines = 1;
+      let columns = 0;
+      for (const word of name.split(/\s+/)) {
+        const length = Array.from(word).length;
+        if (columns && columns + 1 + length > 17) {
+          lines++;
+          columns = 0;
+        }
+        const extraLines = Math.max(0, Math.ceil(length / 17) - 1);
+        lines += extraLines;
+        columns = extraLines ? length - 17 * extraLines : columns + Number(columns > 0) + length;
+      }
+      const rowHeight = 7.9 + (lines - 1) * 5.8;
+      if (parts.at(-1).length && height + rowHeight > 195) {
+        parts.push([]);
+        height = 0;
+      }
+      parts.at(-1).push(name);
+      height += rowHeight;
+    }
+    return parts;
+  }
+
+  let assigned = 0;
+  const lists = tables.map(({ id, name }) => {
+    const occupants = tableOccupants(plan, id).map(member => members.get(member).name);
+    occupants.sort(collator.compare);
+    assigned += occupants.length;
+    return { name, parts: tableParts(occupants) };
+  });
+  const sheets = [];
+  if (assigned) {
+    for (let start = 0; start < lists.length; start += 4) {
+      const row = lists.slice(start, start + 4);
+      const continuations = Math.max(...row.map(table => table.parts.length));
+      for (let part = 0; part < continuations; part++) {
+        const cards = row.map(table => {
+          const names = table.parts[part];
+          if (!names) return '<div aria-hidden="true"></div>';
+          return `<article class="tableau-table">
+            <h2>${escapeHtml(table.name)}</h2>
+            ${table.parts.length > 1 ? `<p class="tableau-continuation">Parte ${part + 1} di ${table.parts.length}</p>` : ''}
+            ${names.length ? '<ul>' + names.map(name => '<li>' + escapeHtml(name) + '</li>').join('') + '</ul>'
+              : '<p class="tableau-empty-table">Nessun posto assegnato</p>'}
+          </article>`;
+        }).join('');
+        sheets.push(`<section class="tableau-sheet">
+          <header class="tableau-heading">
+            <p>Barbara · 40 anni</p>
+            <h1>Trova il tuo tavolo</h1>
+          </header>
+          <div class="tableau-grid">${cards}</div>
+        </section>`);
+      }
+    }
+  }
+
+  const unassigned = members.size - assigned;
+  const page = `<!doctype html>
+<html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Barbara 40 · Tableau dei tavoli</title><script defer src="${adminAssets}/organizzazione.js"></script>
+<style>
+  @page { size: A3 landscape; margin: 11mm; }
+  :root { color-scheme: light; color: #321621; background: #f0ede8; font: 16px/1.35 Arial, sans-serif; }
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  .tableau-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; padding: 1rem; }
+  .tableau-controls a, .tableau-controls button { border-radius: .45rem; padding: .55rem .8rem; font: inherit; }
+  .tableau-controls a { color: #50101e; }
+  .tableau-controls button { border: 1px solid #50101e; color: #fff; background: #50101e; cursor: pointer; }
+  .tableau-controls p, .tableau-empty { margin: 0; }
+  .tableau-empty { padding: 1rem; }
+  .tableau-sheet {
+    max-width: 90rem; margin: 0 auto 1rem; padding: 5mm 7mm 7mm;
+    background: #fbf4e8; border: 1px solid #a77436;
+  }
+  .tableau-heading { margin: 0 0 5mm; padding: 2mm 0 4mm; color: #50101e; text-align: center; border-bottom: 1px solid #a77436; }
+  .tableau-heading p { margin: 0 0 1mm; color: #674318; letter-spacing: .13em; text-transform: uppercase; }
+  .tableau-heading h1 { margin: 0; font: 32pt/1.15 Georgia, serif; }
+  .tableau-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4mm; align-items: start; }
+  .tableau-table { min-width: 0; border: 1px solid #a77436; background: #fffaf1; }
+  .tableau-table h2 { margin: 0; padding: 2.4mm 2mm; text-align: center; font: 20pt/1.15 Georgia, serif; color: #fbf4e8; background: #50101e; overflow-wrap: anywhere; }
+  .tableau-continuation { margin: 1.5mm 2mm 0; color: #674318; text-align: center; font-size: 9pt; }
+  .tableau-table ul { margin: 0; padding: 1mm 3mm 2mm; list-style: none; }
+  .tableau-table li { padding: .9mm 0; border-bottom: 1px solid #dccaae; text-align: center; font-size: 13.5pt; line-height: 1.2; overflow-wrap: anywhere; break-inside: avoid; }
+  .tableau-table li:last-child { border-bottom: 0; }
+  .tableau-empty-table { margin: 2mm; text-align: center; }
+  @media screen and (max-width: 900px) { .tableau-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media screen and (max-width: 530px) {
+    .tableau-grid { grid-template-columns: minmax(0, 1fr); }
+    .tableau-grid > [aria-hidden] { display: none; }
+    .tableau-heading h1 { font-size: 26pt; }
+  }
+  @media print {
+    :root { background: white; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+    .tableau-controls { display: none; }
+    .tableau-sheet { max-width: none; margin: 0; break-inside: avoid; }
+    .tableau-sheet + .tableau-sheet { break-before: page; }
+  }
+</style></head>
+<body>
+  <div class="tableau-controls">
+    <a href="/organizzazione/tavoli">Torna ai tavoli</a>
+    ${sheets.length ? '<button type="button" data-print-seating>Stampa o salva PDF A3</button>' : ''}
+    ${unassigned ? `<p>Persone ancora da assegnare: ${unassigned}.</p>` : ''}
+  </div>
+  <main aria-label="Tableau dei tavoli">
+    ${sheets.join('') || '<p class="tableau-empty">Nessun posto assegnato da stampare.</p>'}
+  </main>
+</body></html>`;
+  return new Response(page, { headers: { ...privateHeaders, 'Content-Type': 'text/html; charset=utf-8' } });
+}
+
 async function printSeatingPlan(db) {
   const seating = await loadSeating(db, confirmedTableGuests);
   const { tables, plan, members } = seating;
@@ -850,6 +984,7 @@ async function tablesPage(db, { saved = 0, message = '', bulk = {}, status = 200
     <p>Assegna ogni gruppo a un tavolo. Accompagnatori e bambini contano come un posto ciascuno.</p>
     <dl class="organizer-stats">${chips}</dl>
     <a class="calendar-link seat-map-link" href="#pianta-tavoli">Vai alla pianta dei tavoli</a>
+    <a class="calendar-link seat-map-link" href="/organizzazione/tavoli/tableau">Tableau dei tavoli</a>
   </header>
   <section class="org-panel org-table-list" id="gestione-tavoli" aria-labelledby="titolo-gestione-tavoli">
     <header class="org-panel-header"><h2 id="titolo-gestione-tavoli">Gestisci i tavoli</h2>
@@ -1351,6 +1486,7 @@ async function route(request, env) {
     return organizerPage(env, url.searchParams.get('export') || url.searchParams.get('stato'),
       ['1', 'nuova'].includes(saved) ? saved : '');
   }
+  if (path === '/organizzazione/tavoli/tableau' && method === 'GET') return tableauPage(env.DB);
   if (path === '/organizzazione/tavoli/stampa' && method === 'GET') return printSeatingPlan(env.DB);
   if (path === '/organizzazione/tavoli/posti' && method === 'POST') return moveSeat(request, env.DB);
   if (method === 'POST' && ['/organizzazione/tavoli/crea', '/organizzazione/tavoli/rimuovi'].includes(path)) {

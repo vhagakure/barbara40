@@ -1,5 +1,5 @@
 import fontkit from '@pdf-lib/fontkit';
-import { PDFDocument, rgb } from 'pdf-lib';
+import { PDFDocument, degrees, rgb } from 'pdf-lib';
 
 const mm = 72 / 25.4;
 const center = 48 * mm;
@@ -7,6 +7,7 @@ const textWidth = 76 * mm;
 const wine = rgb(80 / 255, 16 / 255, 30 / 255);
 const gold = rgb(196 / 255, 153 / 255, 89 / 255);
 const ink = rgb(50 / 255, 22 / 255, 33 / 255);
+const champagne = rgb(251 / 255, 232 / 255, 199 / 255);
 
 
 function wrap(text, font, size) {
@@ -34,6 +35,20 @@ function wrap(text, font, size) {
 
 function centered(page, text, y, font, size, color) {
   page.drawText(text, { x: center - font.widthOfTextAtSize(text, size) / 2, y, font, size, color });
+}
+
+function addTable(page, tableName, font) {
+  let size = 9.5;
+  let width = font.widthOfTextAtSize(tableName, size);
+  while (width > 69 * mm && size > 7) {
+    size -= .5;
+    width = font.widthOfTextAtSize(tableName, size);
+  }
+  if (width > 69 * mm) return false;
+  page.drawText(tableName, {
+    x: center + width / 2, y: 96.2 * mm, font, size, color: champagne, rotate: degrees(180)
+  });
+  return true;
 }
 
 const lineLimits = { name: 3, details: 4 };
@@ -85,12 +100,15 @@ export async function makePlacecards(cards, { template, name, details, labels })
   const overflows = [];
   const nameChars = new Set(nameFont.getCharacterSet());
   const detailChars = new Set(detailsFont.getCharacterSet());
+  const labelChars = new Set(labelFont.getCharacterSet());
   const printable = (text, chars) => Array.from(text).every(char => chars.has(char.codePointAt(0)));
   for (const card of cards) {
     const page = document.addPage([96 * mm, 106 * mm]);
     page.setBleedBox(0, 0, 96 * mm, 106 * mm);
     page.setTrimBox(3 * mm, 3 * mm, 90 * mm, 100 * mm);
     page.drawPage(background);
+    const tableName = (card.tableName || 'Tavolo da assegnare').toLocaleUpperCase('it').normalize('NFC');
+    const tableFits = printable(tableName, labelChars) && addTable(page, tableName, labelFont);
     const details = [
       ['Allergia', card.allergies.join(', ')],
       ['Intolleranza', card.intolerances.join(', ')],
@@ -101,7 +119,7 @@ export async function makePlacecards(cards, { template, name, details, labels })
     const y = (details.length ? 22.2 : 19.5) * mm;
     page.drawLine({ start: { x: 40 * mm, y }, end: { x: 56 * mm, y }, color: gold, thickness: .5 });
     const dietFits = details.every(([,value]) => printable(value, detailChars)) && addDiet(page, details, detailsFont, labelFont);
-    if (!nameFits || !dietFits) overflows.push(card.id);
+    if (!nameFits || !dietFits || !tableFits) overflows.push(card.id);
   }
   return overflows.length ? { overflows } : { bytes: await document.save() };
 }
