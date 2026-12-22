@@ -112,7 +112,7 @@ const printBundle = await build({
   minify: true,
   platform: 'browser',
   target: ['es2020'],
-  loader: { '.pdf': 'binary', '.ttf': 'binary' },
+  loader: { '.pdf': 'binary', '.ttf': 'binary', '.png': 'binary' },
   write: false
 });
 assets['/segnaposto.js'] = ['text/javascript; charset=utf-8', Buffer.from(printBundle.outputFiles[0].contents).toString('base64')];

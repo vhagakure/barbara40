@@ -9,14 +9,20 @@ async function activeTables(db) {
   return results;
 }
 
+export function recordedCompanionNames(count, value) {
+  const recorded = (value ?? '').trim();
+  const names = count === 1 ? [recorded] : recorded.split(/[,;\n]+/).map(name => name.trim()).filter(Boolean);
+  return names.length === count && names.every(Boolean) ? names : [];
+}
+
 function membersByGroup(guests) {
   const members = new Map();
   for (const guest of guests) {
     const add = (member, name) => members.set(guest.id + ':' + member, { name, guest });
     add('guest', guest.name);
+    const companions = recordedCompanionNames(guest.companions, guest.companionNames);
     for (let index = 1; index <= guest.companions; index++) {
-      add('companion:' + index, guest.companions === 1 && guest.companionNames
-        ? guest.companionNames : 'Accompagnatore ' + index + ' · ' + guest.name);
+      add('companion:' + index, companions[index - 1] ?? ('Accompagnatore ' + index + ' · ' + guest.name));
     }
     for (let index = 1; index <= guest.children; index++) add('child:' + index, 'Bambino ' + index + ' · ' + guest.name);
   }
