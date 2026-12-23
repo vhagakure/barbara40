@@ -1516,11 +1516,14 @@ async function galleryResponse(path, bucket, request) {
     }).join('');
     return new Response(`<!doctype html><html lang="it"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Le foto della serata · Barbara</title>
-<link rel="stylesheet" href="/invito-v5.css"></head><body>
-<header class="site-header"><a class="brand" href="/"><span class="monogram" aria-hidden="true">BR</span><span>Torna all’invito</span></a></header>
-<main class="section page-width gallery-page"><h1>I ricordi della serata</h1><p class="lead">Grazie di aver festeggiato con me!</p>
+<link rel="stylesheet" href="/invito-v5.css"><script src="/dettagli-invito.js" defer></script></head><body>
+<header class="site-header"><a class="brand" href="/"><span class="monogram" aria-hidden="true">BR</span><span>Torna all’invito</span></a>
+<nav aria-label="Ricordi della serata"><a href="#regalo">Il mio sogno</a></nav></header>
+<main><section class="section page-width gallery-page"><h1>I ricordi della serata</h1><p class="lead">Grazie di aver festeggiato con me!</p>
 ${video ? '<section class="memories-reel"><h2>La serata in un video</h2><video controls playsinline preload="metadata" src="' + video + '"></video></section>' : ''}
 ${photos.length ? '<h2>Le foto della serata</h2><div class="event-gallery">' + cards + '</div>' : ''}
+</section>
+${giftSectionMarkup}
 </main></body></html>`,
       { headers: { ...privateHeaders, 'Content-Type': 'text/html; charset=utf-8' } });
   }
