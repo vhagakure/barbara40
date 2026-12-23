@@ -127,6 +127,15 @@ function staticFile(path) {
   });
 }
 
+function giftDetails(env) {
+  if (!env.GIFT_RECIPIENT || !env.GIFT_IBAN) return null;
+  return {
+    recipient: env.GIFT_RECIPIENT,
+    iban: env.GIFT_IBAN,
+    reference: env.GIFT_REFERENCE || 'Regalo di compleanno da parte di {NOME}'
+  };
+}
+
 function textInput(value, length) {
   return typeof value === 'string' && value.trim().length <= length ? value.trim() : null;
 }
@@ -1445,6 +1454,7 @@ async function serveDownload(bucket, key) {
 }
 
 const photoPrefix = 'foto-evento/';
+const memoriesPageAssets = new Set(['/', '/index.html', '/invito-v5.css', '/festa-v5.js', '/dettagli-invito.js']);
 
 function photoType(filename) {
   if (!filename || filename.startsWith('.') || /[/\\]/.test(filename)) return undefined;
@@ -1508,7 +1518,6 @@ async function galleryResponse(path, bucket, request) {
   if (Date.now() < galleryOpensAt) return reject('L’album sarà disponibile dopo la festa.', 404);
   if (path === '/foto-evento/' || path === '/foto-evento') {
     const { photos, video } = await albumContents(bucket);
-    if (!photos.length && !video) return reject('Le foto della serata saranno disponibili qui.', 404);
     const cards = photos.map(({ url: href }, index) => {
       const label = 'Foto ' + (index + 1);
       return `<figure><a href="${href}" target="_blank" rel="noopener" aria-label="Apri ${label.toLowerCase()}"><img src="${href}" alt="${label} della serata" loading="lazy" decoding="async"></a>
@@ -1517,11 +1526,12 @@ async function galleryResponse(path, bucket, request) {
     return new Response(`<!doctype html><html lang="it"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Le foto della serata · Barbara</title>
 <link rel="stylesheet" href="/invito-v5.css"><script src="/dettagli-invito.js" defer></script></head><body>
-<header class="site-header"><a class="brand" href="/"><span class="monogram" aria-hidden="true">BR</span><span>Torna all’invito</span></a>
+<header class="site-header"><a class="brand" href="/"><span class="monogram" aria-hidden="true">BR</span><span>Barbara</span></a>
 <nav aria-label="Ricordi della serata"><a href="#regalo">Il mio sogno</a></nav></header>
 <main><section class="section page-width gallery-page"><h1>I ricordi della serata</h1><p class="lead">Grazie di aver festeggiato con me!</p>
 ${video ? '<section class="memories-reel"><h2>La serata in un video</h2><video controls playsinline preload="metadata" src="' + video + '"></video></section>' : ''}
-${photos.length ? '<h2>Le foto della serata</h2><div class="event-gallery">' + cards + '</div>' : ''}
+${photos.length ? '<h2>Le foto della serata</h2><div class="event-gallery">' + cards + '</div>' :
+  '<p>Appena le foto saranno pronte, le troverai qui.</p>'}
 </section>
 ${giftSectionMarkup}
 </main></body></html>`,
@@ -1558,6 +1568,15 @@ async function route(request, env) {
     ]);
     const ready = env.DB && env.BUCKET && sources.every(source => source.status === 'fulfilled');
     return new Response(null, { status: ready ? 204 : 503, headers: privateHeaders });
+  }
+
+  if (Date.now() >= galleryOpensAt) {
+    if (galleryPath && (method === 'GET' || method === 'HEAD')) return galleryResponse(path, env.BUCKET, request);
+    if (method === 'GET') {
+      if (path === '/api/foto-evento') return json(await albumContents(env.BUCKET));
+      if (path === '/api/regalo') return json({ gift: giftDetails(env) });
+      if (memoriesPageAssets.has(path) || path.startsWith('/assets/')) return staticFile(path);
+    }
   }
 
   let userId = standaloneHosting && organizer ? 'organizzazione' : siteUser;
@@ -1599,16 +1618,13 @@ async function route(request, env) {
   if (method === 'GET' && path === '/api/foto-evento') return json(await albumContents(env.BUCKET));
 
   if (method === 'GET' && path === '/api/invito') {
-    const gift = env.GIFT_RECIPIENT && env.GIFT_IBAN ? {
-      recipient: env.GIFT_RECIPIENT, iban: env.GIFT_IBAN, reference: env.GIFT_REFERENCE || 'Regalo di compleanno da parte di {NOME}'
-    } : null;
     const [rsvp, wish] = await Promise.all([
       getRsvp(env.DB, userId),
       env.DB.prepare('SELECT guest_name AS name, message FROM guest_messages WHERE guest_id = ?').bind(userId).first()
     ]);
     const contactUrl = typeof env.CONTACT_URL === 'string' && /^https:\/\/wa\.me\/[1-9]\d{6,14}$/.test(env.CONTACT_URL)
       ? env.CONTACT_URL : null;
-    return json({ organizer, gift, rsvp, wish, contactUrl });
+    return json({ organizer, gift: giftDetails(env), rsvp, wish, contactUrl });
   }
   if (method === 'POST' && path === '/api/auguri') return saveWish(request, env.DB, userId);
   if (method === 'POST' && path === '/api/rsvp') return reject('La lista ospiti è chiusa. Contatta Barbara su WhatsApp.', 410);

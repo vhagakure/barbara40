@@ -43,7 +43,9 @@ for (const button of document.querySelectorAll('[data-copy]')) {
 
 async function loadInvitation() {
   try {
-    const { organizer, gift, rsvp, contactUrl } = await getJson(await fetch('/api/invito'));
+    const invitation = await fetch('/api/invito');
+    const response = invitation.ok && !invitation.redirected ? invitation : await fetch('/api/regalo');
+    const { organizer, gift, rsvp, contactUrl } = await getJson(response);
     savedRsvp = rsvp;
     const organizerLink = document.querySelector('#organizer-link');
     if (organizerLink) organizerLink.hidden = !organizer;
