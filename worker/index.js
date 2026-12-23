@@ -1,5 +1,7 @@
 import { headSeatKeys, imperialSeatLayout, loadSeating, recordedCompanionNames, saveSeating, sizeTable, tableOccupants } from './seating-plan.js';
 import { guestWorkbook } from './guest-workbook.js';
+import { readGiftRegister, saveGift } from './gift-register.js';
+import { renderGiftRegister } from './gift-register-view.js';
 
 const maxVideoSize = 64 * 1024 * 1024;
 const videoTypes = {
@@ -577,7 +579,8 @@ async function organizerPage(env, view, saved = '') {
 </header>
 <nav aria-label="Sezioni organizzazione" class="org-navigation">
   <a href="#per-la-sala">Per la sala</a><a href="#partecipazione">Partecipazione</a>
-  <a href="#auguri">Auguri</a><a href="#musica">Musica</a><a href="/organizzazione/tavoli">Tavoli</a>
+  <a href="/organizzazione/regali">Registro regali</a><a href="/organizzazione/tavoli">Tavoli</a>
+  <a href="#auguri">Auguri</a><a href="#musica">Musica</a>
 </nav>
 <section id="per-la-sala" class="org-panel" data-admin-list>
   <header class="org-panel-header">
@@ -1549,6 +1552,30 @@ ${giftSectionMarkup}
   return streamAlbumMedia(request, bucket, filename, contentType);
 }
 
+async function giftRegisterPage(request, db, id) {
+  let values = null;
+  let error;
+  if (request.method === 'POST') {
+    values = await request.formData().catch(() => null);
+    const result = values ? await saveGift(db, values, id) : { status: 400, message: 'Controlla i dati del regalo e riprova.' };
+    if (result.ok) {
+      return new Response(null, {
+        status: 303, headers: { ...privateHeaders, Location: '/organizzazione/regali?salvato=1' }
+      });
+    }
+    error = result;
+  }
+  const register = await readGiftRegister(db);
+  const editing = id ? register.gifts.find(gift => gift.id === id) : null;
+  if (id && !editing) return reject('Regalo non trovato.', 404);
+  const saved = request.method === 'GET' && new URL(request.url).searchParams.get('salvato') === '1';
+  return new Response(renderGiftRegister(register, {
+    assets: adminAssets, editing, values: error?.stale ? null : values, message: error?.message, saved
+  }), {
+    status: error?.status ?? 200, headers: { ...privateHeaders, 'Content-Type': 'text/html; charset=utf-8' }
+  });
+}
+
 async function route(request, env) {
   const url = new URL(request.url);
   const path = url.pathname;
@@ -1601,7 +1628,7 @@ async function route(request, env) {
   if (organizerPath && !organizer) return reject('Area riservata all’organizzazione.', 403);
   if (method === 'GET' && standaloneHosting && path.startsWith(organizerAssetPrefix + '/')) {
     const assetPath = path.slice(organizerAssetPrefix.length);
-    if (/^\/(?:invito-v5\.css|organizzazione\.(?:css|js)|segnaposto\.js|assets\/[^/]+\.otf)$/.test(assetPath)) return staticFile(assetPath);
+    if (/^\/(?:invito-v5\.css|organizzazione\.(?:css|js)|segnaposto\.js|registro-regali\.js|assets\/[^/]+\.otf)$/.test(assetPath)) return staticFile(assetPath);
     return reject('File non trovato.', 404);
   }
 
@@ -1633,6 +1660,11 @@ async function route(request, env) {
     const saved = url.searchParams.get('salvata');
     return organizerPage(env, url.searchParams.get('export') || url.searchParams.get('stato'),
       ['1', 'nuova'].includes(saved) ? saved : '');
+  }
+  if (method === 'GET' || method === 'POST') {
+    if (path === '/organizzazione/regali') return giftRegisterPage(request, env.DB, null);
+    const giftId = /^\/organizzazione\/regali\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(path)?.[1];
+    if (giftId) return giftRegisterPage(request, env.DB, giftId);
   }
   if (path === '/organizzazione/tavoli/tableau-dati' && method === 'GET') {
     const { tables, unassigned } = await tableauRoster(env.DB);
