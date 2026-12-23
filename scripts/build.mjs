@@ -48,6 +48,7 @@ googleReminder.search = new URLSearchParams({
 const albumVideoTypes = JSON.parse(await readFile(join(root, 'worker/album-video-types.json'), 'utf8'));
 const photoTypes = JSON.parse(await readFile(join(root, 'worker/photo-types.json'), 'utf8'));
 const dietaryOptions = JSON.parse(await readFile(join(root, 'worker/dietary-options.json'), 'utf8'));
+const giftSectionMarkup = (await readFile(join(root, 'worker/gift-section.html'), 'utf8')).trim();
 
 function renderDietaryOptions(group) {
   return Object.entries(dietaryOptions[group]).map(([key, label]) => {
@@ -79,6 +80,7 @@ async function collect(directory, route = '') {
       let content = await readFile(source);
       if (pathname === '/index.html') {
         content = Buffer.from(content.toString()
+          .replace('{{GIFT_SECTION}}', () => giftSectionMarkup)
           .replaceAll('{{EVENT_DAY}}', dayFormat.format(start))
           .replaceAll('{{EVENT_TIME}}', clockFormat.format(start))
           .replaceAll('{{EVENT_END_TIME}}', clockFormat.format(end))
@@ -179,4 +181,5 @@ await writeFile(join(dist, 'server/index.js'), 'const dietaryOptions = ' + JSON.
   'const galleryOpensAt = ' + end.getTime() + ';\n' +
   'const standaloneHosting = ' + standaloneHosting + ';\n' +
   'const photoTypes = ' + JSON.stringify(photoTypes) + ';\n' +
+  'const giftSectionMarkup = ' + JSON.stringify(giftSectionMarkup) + ';\n' +
   'const albumVideoTypes = ' + JSON.stringify(albumVideoTypes) + ';\n' + worker);

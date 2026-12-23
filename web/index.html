@@ -7,6 +7,7 @@
   <meta name="description" content="L’invito di Barbara, i dettagli della serata e come contattarla.">
   <title>Un invito da Barbara</title>
   <link rel="stylesheet" href="/invito-v5.css">
+  <script src="/dettagli-invito.js" defer></script>
   <script src="/festa-v5.js" defer></script>
 </head>
 <body>
@@ -21,6 +22,7 @@
       <a href="#event-after-view">Grazie</a>
       <a href="#ricordi-video" id="memories-video-link" hidden>Video</a>
       <a href="#ricordi-foto" id="memories-photo-link" hidden>Foto</a>
+      <a href="#regalo">Il mio sogno</a>
     </nav>
   </header>
   <main>
@@ -128,31 +130,7 @@
       </div>
     </section>
 
-    <section class="section page-width gift" id="regalo" aria-labelledby="titolo-regalo" hidden>
-      <div class="gift-story">
-        <div>
-          <div class="gift-heading">
-            <img class="gift-art" src="/assets/pacchetto-regalo.webp" width="320" height="297" alt="" loading="lazy">
-            <h2 id="titolo-regalo">Il mio prossimo sogno</h2>
-          </div>
-          <p class="lead">Il regalo più bello sarà festeggiare con te. Per i miei 40 sogno un viaggio. La meta è ancora tutta da scegliere. Se ti fa piacere, puoi contribuire a farmi partire.</p>
-        </div>
-        <img class="flight-art" src="/assets/viaggio.webp" width="591" height="363" alt="" loading="lazy">
-      </div>
-      <div class="gift-card" id="gift-card" hidden>
-        <h3>Coordinate per il bonifico</h3>
-        <p class="gift-example" id="gift-example" hidden>IBAN di esempio. Non usare per bonifici.</p>
-        <dl>
-          <div id="gift-iban" hidden><dt>IBAN</dt><dd><span></span><button type="button" data-copy="iban">Copia IBAN</button></dd></div>
-          <div id="gift-recipient" hidden><dt>Intestatario</dt><dd><span></span><button type="button" data-copy aria-label="Copia intestatario">Copia</button></dd></div>
-          <div>
-            <dt>Causale suggerita</dt>
-            <dd><span id="gift-reference"></span><button type="button" data-copy="reference" aria-label="Copia causale">Copia</button></dd>
-          </div>
-        </dl>
-        <p class="form-status" id="copy-status" role="status" hidden></p>
-      </div>
-    </section>
+    {{GIFT_SECTION}}
   </main>
 
   <footer class="site-footer"><span>A presto, Barbara</span><a href="/organizzazione" id="organizer-link" hidden>Organizzazione</a><a href="#inizio" id="footer-top">Torna all’invito</a></footer>
