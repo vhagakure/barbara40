@@ -176,6 +176,8 @@ for (const filename of await readdir(join(root, 'drizzle'))) {
 }
 await copyFile(join(root, 'worker/guest-workbook.js'), join(dist, 'server/guest-workbook.js'));
 await copyFile(join(root, 'worker/seating-plan.js'), join(dist, 'server/seating-plan.js'));
+await copyFile(join(root, 'worker/gift-register.js'), join(dist, 'server/gift-register.js'));
+await copyFile(join(root, 'worker/gift-register-view.js'), join(dist, 'server/gift-register-view.js'));
 await writeFile(join(dist, 'server/index.js'), 'const dietaryOptions = ' + JSON.stringify(dietaryOptions) + ';\n' +
   'const assets = ' + JSON.stringify(assets) + ';\n' +
   'const galleryOpensAt = ' + end.getTime() + ';\n' +
